@@ -685,32 +685,6 @@ select option {
     padding: 0 20px;
 }
 
-.off-tray {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    background: rgba(0, 0, 0, 0.4);
-    padding: 8px 16px;
-    border-radius: 8px;
-    font-size: 0.85rem;
-}
-
-.off-tray .checker-mini {
-    width: 20px;
-    height: 20px;
-    border-radius: 50%;
-}
-
-.checker-mini.white {
-    background: var(--white-checker);
-    border: 1px solid var(--white-checker-edge);
-}
-
-.checker-mini.black {
-    background: var(--black-checker);
-    border: 1px solid var(--black-checker-edge);
-}
-
 /* Doubling cube */
 #cube {
     width: 48px;
