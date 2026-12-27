@@ -39,7 +39,8 @@
 
 body {
     font-family: 'Manrope', sans-serif;
-    background: #1a1a1a;
+    /* felt-green vignette, pure CSS */
+    background: radial-gradient(ellipse at 50% 40%, #0d1a12 0%, #070c09 80%) fixed #0a0f0c;
     min-height: 100vh;
     min-height: 100dvh; /* track dynamic browser chrome (URL bar) on mobile */
     display: flex;
@@ -49,19 +50,6 @@ body {
     overflow-x: hidden;
     overscroll-behavior-y: none; /* no pull-to-refresh mid-game on mobile */
     -webkit-tap-highlight-color: transparent;
-}
-
-/* Background image support */
-body.bg-felt {
-    background: url('../assets/art/bg_felt.jpg') center/cover fixed;
-}
-
-body::before {
-    content: '';
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.7);
-    z-index: -1;
 }
 
 #app {

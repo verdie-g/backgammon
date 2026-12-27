@@ -11,7 +11,7 @@
  * invalidate entries by themselves.
  */
 
-const CACHE_VERSION = 'backgammon-v5';
+const CACHE_VERSION = 'backgammon-v6';
 
 const PRECACHE = [
     'index.html',
@@ -25,7 +25,6 @@ const PRECACHE = [
     'js/stats.js',
     'js/game.js',
     'js/pwa.js',
-    'assets/art/bg_felt.jpg',
     'assets/art/dice-1.png',
     'assets/art/dice-2.png',
     'assets/art/dice-3.png',
