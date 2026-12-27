@@ -3,15 +3,13 @@
  * DOM rendering lives in ui.js; rules live in engine.js. UI text is French.
  *
  * Depends on globals from engine.js (WHITE, BLACK, Rules), dice.js (Dice),
- * ai.js (BackgammonAI), audio.js (AudioManager), stats.js (Stats) and ui.js
- * (el, buildBoard, buildDice, renderBoard, showDice, updateInfoBar,
- * highlightDestinations, captureSourceRect, playMoveAnimation, openModal,
- * closeModal, setDisclosure).
+ * ai.js (BackgammonAI — async, GNU Backgammon WASM via js/gnubg.js),
+ * audio.js (AudioManager), stats.js (Stats),
+ * review.js (GameReview) and ui.js (el, buildBoard, buildDice, renderBoard,
+ * showDice, updateInfoBar, highlightDestinations, captureSourceRect,
+ * playMoveAnimation, openModal, closeModal, setDisclosure, PLAYER_NAMES,
+ * playerLower, plural).
  */
-
-const PLAYER_NAMES = ['Blancs', 'Noirs'];
-const playerLower = p => PLAYER_NAMES[p].toLowerCase();
-const plural = (n, word) => `${word}${n > 1 ? 's' : ''}`;
 
 const ICON_PLAY = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 2.8 13 8l-8.5 5.2z" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round"/></svg>';
 const ICON_STOP = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="3.5" width="9" height="9" rx="1.5" fill="currentColor"/></svg>';
@@ -23,6 +21,10 @@ class BackgammonGame {
         this.engine = new BackgammonEngine();
         this.dice = new Dice();
         this.ai = new BackgammonAI('medium');
+        this.aiReady = this.ai.init().catch(err => {
+            this.aiError = err;
+            console.error('gnubg init failed', err);
+        });
         this.audio = new AudioManager();
         this.stats = new Stats();
 
@@ -31,12 +33,16 @@ class BackgammonGame {
         this.currentRoll = null;
         this.remainingDice = [];
         this.moveHistory = [];
+        this.turnSeq = 0; // identifies the dice roll each move belongs to (review)
         this.isAITurn = false;
         this.twoPlayerMode = false;
         this.pendingDouble = null;
         this.autoPlay = false;
+        this.demoSpeed = 1; // demo pacing multiplier (menu: Démo ×1/×4/×16)
         this.animating = false;
         this.gameToken = 0;
+        this.reviewMode = false;
+        this.review = null;
         this.reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
         buildBoard(i => this.onPointClick(i));
@@ -56,6 +62,7 @@ class BackgammonGame {
             'btn-auto': () => this.toggleAutoPlay(),
             'btn-sound': () => this.toggleSound(),
             'btn-play-again': () => this.newGame(),
+            'btn-review': () => this.openReview(),
             'btn-accept-double': () => this.respondToDouble(true),
             'btn-decline-double': () => this.respondToDouble(false),
             // Destructive action: always ask for confirmation first.
@@ -74,7 +81,13 @@ class BackgammonGame {
         el('difficulty').addEventListener('change', e => {
             const val = e.target.value;
             this.twoPlayerMode = val === 'human';
-            if (!this.twoPlayerMode) this.ai.setDifficulty(val);
+            if (!this.twoPlayerMode) {
+                this.ai.setDifficulty(val).catch(err => console.error('setDifficulty failed', err));
+            }
+        });
+        el('demo-speed').addEventListener('input', e => {
+            this.demoSpeed = Number(e.target.value);
+            el('demo-speed-value').textContent = `×${this.demoSpeed}`;
         });
 
         // Clicking the dice rolls, when the game state allows it.
@@ -133,6 +146,26 @@ class BackgammonGame {
             !this.isAIPlayer(this.engine.turn);
     }
 
+    /**
+     * Legal moves that keep the turn on a maximum-dice path (standard rule:
+     * play as many dice as possible). A move that would strand dice when a
+     * longer sequence was achievable is not offered. Besides being rules-
+     * correct, this keeps every recorded turn judgeable: gnubg's hint
+     * only lists max-dice moves, so a sub-max turn would match no
+     * candidate in the post-game review (js/review.js).
+     */
+    maxPreservingMoves(player) {
+        const moves = this.engine.generateLegalMoves(player, this.remainingDice);
+        if (moves.length <= 1) return moves;
+        const currentMax = Rules.maxSequenceLength(this.engine, player, this.remainingDice);
+        return moves.filter(m => {
+            const next = this.engine.applyMove(m, player);
+            const remaining = [...this.remainingDice];
+            remaining.splice(remaining.indexOf(m.die), 1);
+            return Rules.maxSequenceLength(next, player, remaining) === currentMax - 1;
+        });
+    }
+
     setMessage(text, type = 'info') {
         const msg = el('message');
         msg.textContent = text;
@@ -142,11 +175,13 @@ class BackgammonGame {
     // ----- Game flow -----
 
     newGame() {
+        if (this.reviewMode) return; // exit the review first
         this.gameToken++; // invalidate in-flight animations from the previous game
         this.animating = false;
         this.engine.reset();
         this.clearTurnState();
         this.moveHistory = [];
+        this.turnSeq = 0;
         this.pendingDouble = null;
 
         closeModal('game-over-modal');
@@ -156,7 +191,7 @@ class BackgammonGame {
         this.refresh();
         this.audio.play('open');
 
-        if (this.autoPlay) this.scheduleAI(() => this.rollDice(), 500);
+        if (this.autoPlay) this.later(() => this.rollDice(), 500);
     }
 
     clearTurnState() {
@@ -174,13 +209,16 @@ class BackgammonGame {
         // Roll immediately so the dice lock at once; the images tumble
         // toward the result while the turn resolves after them.
         this.currentRoll = this.dice.roll();
+        this.turnSeq++; // one id per dice roll; groups a turn's moves in the review
         this.remainingDice = [...this.currentRoll.moves];
+        // Dice tumble only at normal demo speed: faster demos resolve
+        // before the spin would finish.
         showDice(this.diceViews, this.currentRoll.die1, this.currentRoll.die2,
-            !this.reducedMotion);
+            !this.reducedMotion && !(this.autoPlay && this.demoSpeed > 1));
         this.updateControls();
 
-        setTimeout(() => this.audio.play('clack'), 650);
-        setTimeout(() => this.resolveRoll(), 800);
+        this.later(() => this.audio.play('clack'), 650);
+        this.later(() => this.resolveRoll(), 800);
     }
 
     resolveRoll() {
@@ -188,7 +226,7 @@ class BackgammonGame {
 
         const player = this.engine.turn;
         const roll = this.currentRoll;
-        this.validMoves = this.engine.generateLegalMoves(player, this.remainingDice);
+        this.validMoves = this.maxPreservingMoves(player);
 
         if (this.validMoves.length === 0) {
             this.setMessage(
@@ -196,7 +234,7 @@ class BackgammonGame {
                 'error'
             );
             this.audio.play('wrong');
-            setTimeout(() => this.endTurn(), 1500);
+            this.later(() => this.endTurn(), 1500);
             return;
         }
 
@@ -206,7 +244,7 @@ class BackgammonGame {
 
         if (this.isAIPlayer(player)) {
             this.isAITurn = true;
-            this.scheduleAI(() => this.makeAIMove(), 800);
+            this.later(() => this.makeAIMove(), 800);
         }
     }
 
@@ -272,7 +310,15 @@ class BackgammonGame {
 
         this.moveHistory.push({
             state: this.engine.clone(),
-            remainingDice: [...this.remainingDice]
+            remainingDice: [...this.remainingDice],
+            // Review data (consumed by js/review.js at game over): turn
+            // groups the moves of one dice roll, roll is the immutable
+            // roll record, ai flags moves not played by a human.
+            turn: this.turnSeq,
+            player,
+            roll: this.currentRoll,
+            ai: this.isAIPlayer(player),
+            move,
         });
 
         const srcRect = this.reducedMotion ? null : captureSourceRect(move, player);
@@ -293,7 +339,7 @@ class BackgammonGame {
         }
 
         this.selectedPoint = null;
-        this.validMoves = this.engine.generateLegalMoves(player, this.remainingDice);
+        this.validMoves = this.maxPreservingMoves(player);
         this.refresh();
 
         const finish = () => {
@@ -307,7 +353,7 @@ class BackgammonGame {
                 if (this.remainingDice.length > 0) {
                     this.setMessage('Plus aucun coup possible. Fin du tour.', 'info');
                 }
-                setTimeout(() => this.endTurn(), 500);
+                this.later(() => this.endTurn(), 500);
                 return 'turnEnd';
             }
             el('btn-undo').disabled = false;
@@ -317,7 +363,8 @@ class BackgammonGame {
         if (!srcRect) return finish();
 
         this.animating = true;
-        await playMoveAnimation(move, player, srcRect);
+        await playMoveAnimation(move, player, srcRect,
+            this.autoPlay ? this.demoSpeed : 1);
         return finish();
     }
 
@@ -334,7 +381,7 @@ class BackgammonGame {
 
         if (this.isAIPlayer(nextPlayer)) {
             this.isAITurn = true;
-            this.scheduleAI(() => this.rollDice(), 600);
+            this.later(() => this.rollDice(), 600);
         }
     }
 
@@ -345,7 +392,7 @@ class BackgammonGame {
         this.engine = last.state;
         this.remainingDice = last.remainingDice;
         this.selectedPoint = null;
-        this.validMoves = this.engine.generateLegalMoves(this.engine.turn, this.remainingDice);
+        this.validMoves = this.maxPreservingMoves(this.engine.turn);
 
         this.audio.play('undo');
         this.refresh();
@@ -361,8 +408,13 @@ class BackgammonGame {
         return player === BLACK;
     }
 
-    scheduleAI(fn, delay) {
-        setTimeout(fn, this.autoPlay ? Math.min(delay, 300) : delay);
+    /**
+     * Flow timing helper. Outside demo mode the delay is used as-is; in
+     * demo mode it is capped at 300 ms and divided by the demo speed, so
+     * ×4/×16 fast-forward a game while human games keep their pacing.
+     */
+    later(fn, ms) {
+        setTimeout(fn, this.autoPlay ? Math.max(10, Math.min(ms, 300) / this.demoSpeed) : ms);
     }
 
     toggleAutoPlay() {
@@ -372,10 +424,10 @@ class BackgammonGame {
             this.ai.setDifficulty('medium');
             if (!this.currentRoll && !this.engine.gameOver) {
                 this.isAITurn = true;
-                this.scheduleAI(() => this.rollDice(), 500);
+                this.later(() => this.rollDice(), 500);
             } else if (this.currentRoll && !this.isAITurn) {
                 this.isAITurn = true;
-                this.scheduleAI(() => this.makeAIMove(), 500);
+                this.later(() => this.makeAIMove(), 500);
             }
         } else {
             this.setMessage('Démo automatique désactivée.', 'info');
@@ -392,6 +444,8 @@ class BackgammonGame {
             : `${ICON_PLAY}<span>Démo auto</span>`;
         btn.classList.toggle('btn-danger', enabled);
         btn.classList.toggle('btn-secondary', !enabled);
+        // The speed slider only makes sense while a demo runs.
+        el('demo-speed-row').hidden = !enabled;
     }
 
     toggleSound() {
@@ -408,15 +462,30 @@ class BackgammonGame {
         btn.setAttribute('aria-pressed', String(on));
     }
 
-    makeAIMove() {
+    async makeAIMove() {
         if (!this.currentRoll || this.engine.gameOver) return;
 
+        const token = this.gameToken;
         const player = this.engine.turn;
-        const sequence = this.ai.selectMove(this.engine, player, this.remainingDice);
+        this.setMessage("L'IA réfléchit…", 'info');
+        let sequence;
+        try {
+            await this.aiReady;
+            if (this.aiError) throw this.aiError;
+            sequence = await this.ai.selectMove(
+                this.engine, player, this.remainingDice);
+        } catch (err) {
+            if (token !== this.gameToken) return;
+            console.error('AI move failed', err);
+            this.setMessage("Le moteur d'IA est indisponible.", 'error');
+            this.later(() => this.endTurn(), 800);
+            return;
+        }
+        if (token !== this.gameToken || !this.currentRoll || this.engine.gameOver) return;
 
-        if (sequence.length === 0) {
+        if (!sequence || sequence.length === 0) {
             this.setMessage("L'IA n'a aucun coup possible.", 'info');
-            setTimeout(() => this.endTurn(), 800);
+            this.later(() => this.endTurn(), 800);
             return;
         }
         this.executeAIMovesSequentially(sequence, 0);
@@ -427,20 +496,41 @@ class BackgammonGame {
         if (result !== 'continue') return; // transition already scheduled by executeMove
 
         if (index + 1 < sequence.length) {
-            this.scheduleAI(() => this.executeAIMovesSequentially(sequence, index + 1), 400);
+            this.later(() => this.executeAIMovesSequentially(sequence, index + 1), 400);
         } else {
             // Sequence exhausted while the turn is still active: no legal
             // moves remain for the leftover dice, so wrap up the turn.
-            setTimeout(() => this.endTurn(), 400);
+            this.later(() => this.endTurn(), 400);
         }
     }
 
-    showHint() {
+    async showHint() {
         if (!this.currentRoll || this.isAITurn) return;
 
+        const token = this.gameToken;
         const player = this.engine.turn;
-        const sequence = this.ai.selectMove(this.engine, player, this.remainingDice);
-        if (sequence.length === 0) {
+        // Mid-turn, gnubg only hints complete turns: pass the turn-start
+        // position and the moves already played so the AI can rank our
+        // legal completions by the full turn they complete (js/ai.js).
+        const played = this.moveHistory.filter(e => e.turn === this.turnSeq);
+        const turn = played.length ? {
+            stateBefore: played[0].state,
+            roll: this.currentRoll,
+            moves: played.map(e => e.move),
+        } : null;
+        let sequence;
+        try {
+            await this.aiReady;
+            if (this.aiError) throw this.aiError;
+            sequence = await this.ai.selectMove(
+                this.engine, player, this.remainingDice, turn);
+        } catch (err) {
+            console.error('hint failed', err);
+            this.setMessage('Indice indisponible.', 'error');
+            return;
+        }
+        if (token !== this.gameToken || !this.currentRoll || this.isAITurn) return;
+        if (!sequence || sequence.length === 0) {
             this.setMessage('Aucun coup possible.', 'error');
             return;
         }
@@ -567,10 +657,42 @@ class BackgammonGame {
 
         el('game-over-title').textContent = title;
         el('game-over-text').textContent = text;
+        // The review needs at least one recorded move; demo games are
+        // analyzable too (every turn is judged, AI moves included).
+        el('btn-review').disabled = this.moveHistory.length === 0;
         openModal('game-over-modal');
 
         if (this.autoPlay) this.setAutoPlay(false);
         this.updateControls();
+    }
+
+    // ----- Post-game review -----
+
+    openReview() {
+        if (this.reviewMode || !this.engine.gameOver || this.moveHistory.length === 0) return;
+        this.reviewMode = true;
+        document.body.classList.add('review-mode');
+        closeModal('game-over-modal');
+        this.audio.play('open');
+        this.review = new GameReview(this);
+        this.review.open();
+    }
+
+    exitReview() {
+        if (!this.reviewMode) return;
+        this.reviewMode = false;
+        document.body.classList.remove('review-mode');
+        if (this.review) {
+            this.review.close();
+            this.review = null;
+        }
+        this.diceViews.forEach(v => { v.style.visibility = ''; });
+        if (this.currentRoll) {
+            showDice(this.diceViews, this.currentRoll.die1, this.currentRoll.die2, false);
+        }
+        this.refresh();
+        this.setMessage('Partie terminée.', 'info');
+        openModal('game-over-modal');
     }
 }
 

@@ -2,6 +2,9 @@
 
 Clean-room backgammon, French UI. Static web app + installable PWA
 (offline via service worker). No build step, no dependencies.
+Post-game review steps through every turn and flags blunders and
+missed opportunities. AI and judging are powered by GNU Backgammon
+(WASM build in `engine/`).
 
 **Play:** https://verdie-g.github.io/backgammon/
 
@@ -11,12 +14,18 @@ Clean-room backgammon, French UI. Static web app + installable PWA
 
 ## Test
 
-    node test_engine.js            # 26 tests
+    node test_engine.js            # 34 unit tests
+    node test_gnubg.js             # 11 integration tests (real engine)
 
 ## Deploy
 
 Push to `main` — GitHub Actions deploys to GitHub Pages automatically.
 One-time setup: repo **Settings → Pages → Source: "GitHub Actions"**.
+
+## License
+
+GPL-3.0 (see `LICENSE`), because the AI engine is GNU Backgammon
+(GPL-3.0, see `engine/LICENSE-NOTICE.txt`).
 
 ## Assets
 

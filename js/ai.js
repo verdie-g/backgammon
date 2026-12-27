@@ -1,222 +1,167 @@
 /**
- * Backgammon AI opponent.
+ * Backgammon AI — powered by GNU Backgammon (WASM build in engine/,
+ * GPL-3.0, see engine/LICENSE-NOTICE.txt) through the worker bridge
+ * (js/gnubg.js). All engine decisions are async.
  *
- * Heuristic evaluation over well-known backgammon principles: race position
- * (pip count), blot vulnerability, blocking points, home board control,
- * bearing-off efficiency, anchors, and gammon prevention. All weights are
- * named below; difficulty controls randomness and lookahead depth.
+ * Each decision transfers the position into the gnubg shadow game
+ * directly (`set board simple`, js/gnubg-notation.js boardToSimpleInts)
+ * and verifies the shadow board against ours — no move history is
+ * replayed, so undo, dances and new games need no special handling.
+ * gnubg only accepts complete turns, so a mid-turn hint is ranked by
+ * transferring the turn-start position and looking up the equity of the
+ * full turn each of our legal completions would complete.
+ * Hint candidates are matched back to our own legal sequences by
+ * formatting them exactly like gnubg (formatSequenceGnubg); legality
+ * always stays ours.
+ *
+ * Difficulty maps to gnubg evaluation settings (plies / prune / noise).
+ * The post-game judge (js/review.js) builds its own instance at fixed
+ * strength, independent of the playing difficulty.
+ *
+ * Cube responses stay heuristic (shouldAcceptDouble): gnubg take/pass
+ * evaluation is not wired up yet.
+ *
+ * Depends on globals from engine.js (WHITE, BLACK), js/gnubg.js
+ * (GnubgBridge) and js/gnubg-notation.js (boardToSimpleInts, boardMatches,
+ * parseBoardLine, parseHint, formatSequenceGnubg).
  */
 
-// WHITE and BLACK are defined in engine.js (loaded first)
-
-const WEIGHTS = {
-    pipDiff: 1.0,        // race position per pip
-    checkerOff: 10,      // per checker borne off
-    barPenalty: 15,      // per checker on the bar
-    blot: 3,             // per hittable blot
-    block: 2,            // per point in the longest blocking streak
-    homeControl: 1.5,    // per controlled home board point
-    stacking: 0.5,       // per checker stacked beyond 5 on one point
-    bearOffReady: 20,    // flat bonus for being able to bear off
-    bearOffPosition: 2,  // per pip of bear-off positioning
-    gammon: 30,          // gammon swing
-    anchor: 2,           // per pip of anchor depth
-    lookahead: 0.3,      // opponent-response discount
+const DIFFICULTY_SETTINGS = {
+    easy:   { plies: 0, prune: false, noise: 0.10 },
+    medium: { plies: 1, prune: true,  noise: 0.03 },
+    hard:   { plies: 2, prune: true,  noise: 0 },
 };
 
-const DIFFICULTIES = {
-    easy:   { randomness: 0.3, lookahead: 0 },
-    medium: { randomness: 0.1, lookahead: 1 },
-    hard:   { randomness: 0.0, lookahead: 2 },
-};
+/** Our legal max-dice sequences from a state (standard rule target). */
+function maxSequences(state, player, dice) {
+    const seqs = state.generateAllMoveSequences(player, dice);
+    const max = seqs.reduce((m, s) => Math.max(m, s.length), 0);
+    return seqs.filter(s => s.length === max);
+}
 
 class BackgammonAI {
-    constructor(difficulty = 'medium') {
-        this.setDifficulty(difficulty);
+    constructor(difficulty = 'medium', bridge = null) {
+        this.difficulty = DIFFICULTY_SETTINGS[difficulty] ? difficulty : 'medium';
+        this.bridge = bridge || new GnubgBridge();
     }
 
-    setDifficulty(level) {
-        const d = DIFFICULTIES[level] || DIFFICULTIES.medium;
+    /** Load the engine worker and apply the difficulty settings. */
+    async init() {
+        await this.bridge.init();
+        await this.applySettings();
+    }
+
+    async setDifficulty(level) {
+        if (!DIFFICULTY_SETTINGS[level]) return;
         this.difficulty = level;
-        this.randomness = d.randomness;
-        this.lookahead = d.lookahead;
+        await this.applySettings();
+    }
+
+    async applySettings() {
+        const s = DIFFICULTY_SETTINGS[this.difficulty];
+        await this.bridge.commands([
+            `set evaluation chequerplay evaluation plies ${s.plies}`,
+            `set evaluation chequerplay evaluation prune ${s.prune ? 'on' : 'off'}`,
+            `set evaluation chequerplay evaluation noise ${s.noise}`,
+        ]);
     }
 
     /**
-     * Evaluate a position from the player's perspective. Higher is better.
-     * Every term is written as (player - opponent) so the sign convention
-     * is uniform across the whole function.
+     * Transfer our position into the shadow game: fresh money game, the
+     * decision player on roll, the board, the cube, then the dice.
+     * `state` provides points/bar/off plus doublingCube/cubeOwner.
+     * Throws when the shadow board does not read back as ours — the
+     * shadow can never silently evaluate the wrong position.
      */
-    evaluate(state, player) {
-        const opponent = 1 - player;
-        const W = WEIGHTS;
-        let score = 0;
-
-        score += (state.getPipCount(opponent) - state.getPipCount(player)) * W.pipDiff;
-        score += (state.off[player] - state.off[opponent]) * W.checkerOff;
-        score += (state.bar[opponent] - state.bar[player]) * W.barPenalty;
-        score += (this.countBlots(state, opponent) - this.countBlots(state, player)) * W.blot;
-        score += (this.countBlockingPoints(state, player) - this.countBlockingPoints(state, opponent)) * W.block;
-        score += (this.countHomeBoardPoints(state, player) - this.countHomeBoardPoints(state, opponent)) * W.homeControl;
-        score -= this.countStackingPenalty(state, player) * W.stacking;
-
-        if (state.canBearOff(player)) {
-            score += W.bearOffReady + this.evaluateBearOffPosition(state, player) * W.bearOffPosition;
+    async syncTo(state, player, die1, die2) {
+        const b = this.bridge;
+        await b.commands([
+            'new game',
+            `set turn ${player === WHITE ? 'white' : 'black'}`,
+            `set board simple ${boardToSimpleInts(state, player).join(' ')}`,
+            `set cube value ${state.doublingCube}`,
+            state.cubeOwner === -1
+                ? 'set cube centre'
+                : `set cube owner ${state.cubeOwner === WHITE ? 'white' : 'black'}`,
+            `set dice ${die1} ${die2}`,
+        ]);
+        const line = await b.boardLine();
+        const shadow = line ? parseBoardLine(line) : null;
+        if (!shadow || shadow.onRoll !== player || !boardMatches(line, state)) {
+            throw new Error('gnubg shadow desync');
         }
-        if (state.canBearOff(opponent)) {
-            score -= W.bearOffReady;
-        }
+    }
 
-        if (state.off[opponent] === 0 && state.off[player] > 7) score += W.gammon;
-        if (state.off[player] === 0 && state.off[opponent] > 7) score -= W.gammon;
-
-        score += (this.evaluateAnchors(state, player) - this.evaluateAnchors(state, opponent)) * W.anchor;
-
-        return score;
+    /** Max-dice sequences keyed by their gnubg-formatted text. */
+    legalByText(state, player, dice) {
+        return new Map(maxSequences(state, player, dice)
+            .map(s => [formatSequenceGnubg(s, player, state), s]));
     }
 
     /**
-     * Count the player's single checkers that the opponent can hit with
-     * one die roll. White hits from i+die (moves toward lower indices),
-     * black from i-die (moves toward higher indices).
+     * Best continuation for the remaining dice. `turn` is null at turn
+     * start; mid-turn it carries { stateBefore, roll, moves } — the
+     * position and dice the turn started with and the moves already
+     * played — because gnubg only hints complete turns: each of our
+     * legal completions is ranked by the equity of the full turn it
+     * completes. Returns our engine move objects (the continuation),
+     * or [] when no legal move exists.
      */
-    countBlots(state, player) {
-        const opponent = 1 - player;
-        let blots = 0;
-        for (let i = 0; i < 24; i++) {
-            if (state.getCheckers(i, player) !== 1) continue;
-            for (let die = 1; die <= 6; die++) {
-                const fromIdx = opponent === WHITE ? i + die : i - die;
-                if (fromIdx >= 0 && fromIdx < 24 && state.getCheckers(fromIdx, opponent) > 0) {
-                    blots++;
-                    break;
-                }
+    async selectMove(state, player, dice, turn = null) {
+        const startState = turn ? turn.stateBefore : state;
+        const die1 = turn ? turn.roll.die1 : dice[0];
+        const die2 = turn ? turn.roll.die2 : dice[1];
+        await this.syncTo(startState, player, die1, die2);
+        const candidates = parseHint(await this.bridge.command('hint 50'));
+        if (!candidates.length) return [];
+        const equityByText = new Map(candidates.map(c => [c.text, c.equity]));
+
+        let best = null;
+        let bestEquity = -Infinity;
+        let first = null;
+        for (const seq of maxSequences(state, player, dice)) {
+            if (!first) first = seq;
+            const text = turn
+                ? formatSequenceGnubg([...turn.moves, ...seq], player, startState)
+                : formatSequenceGnubg(seq, player, state);
+            const equity = equityByText.get(text);
+            if (equity !== undefined && equity > bestEquity) {
+                bestEquity = equity;
+                best = seq;
             }
         }
-        return blots;
-    }
-
-    countBlockingPoints(state, player) {
-        let longest = 0;
-        let streak = 0;
-        for (let i = 0; i < 24; i++) {
-            if (state.getCheckers(i, player) >= 2) {
-                streak++;
-                if (streak > longest) longest = streak;
-            } else {
-                streak = 0;
-            }
-        }
-        return longest >= 2 ? longest : 0;
-    }
-
-    countHomeBoardPoints(state, player) {
-        const start = player === WHITE ? 0 : 18;
-        let count = 0;
-        for (let i = start; i < start + 6; i++) {
-            if (state.getCheckers(i, player) >= 2) count++;
-        }
-        return count;
-    }
-
-    countStackingPenalty(state, player) {
-        let penalty = 0;
-        for (let i = 0; i < 24; i++) {
-            const n = state.getCheckers(i, player);
-            if (n > 5) penalty += n - 5;
-        }
-        return penalty;
-    }
-
-    evaluateBearOffPosition(state, player) {
-        // Reward checkers sitting close to the bear-off edge
-        let score = 0;
-        for (let i = 0; i < 24; i++) {
-            const n = state.getCheckers(i, player);
-            if (n === 0) continue;
-            if (player === WHITE && i <= 5) score += n * (6 - i);
-            if (player === BLACK && i >= 18) score += n * (i - 17);
-        }
-        return score;
-    }
-
-    evaluateAnchors(state, player) {
-        // Reward 2+ checker points held deep in the opponent's home board
-        let score = 0;
-        for (let i = 0; i < 24; i++) {
-            if (state.getCheckers(i, player) < 2) continue;
-            if (player === WHITE && i >= 18) score += i - 17;
-            if (player === BLACK && i <= 5) score += 6 - i;
-        }
-        return score;
+        // No candidate matched (move filter pruned the list): fall back
+        // to an arbitrary legal move rather than no move at all.
+        return best || first || [];
     }
 
     /**
-     * Select the best move sequence for the given dice. Sequences that use
-     * fewer dice than the maximum possible are discarded (standard rule:
-     * play as many dice as you can).
+     * Judge one recorded turn: transfer the turn-start position, hint
+     * the candidates, and compare the played sequence against the best.
+     * Returns { loss, best: { seq, equity }, playedEquity } (loss in
+     * equity points, from gnubg's own evaluation), or null when the
+     * played sequence is not among the hinted candidates.
      */
-    selectMove(state, player, dice) {
-        const sequences = state.generateAllMoveSequences(player, dice);
-        if (sequences.length === 0) return [];
-
-        const maxDice = Math.max(...sequences.map(s => s.length));
-        const candidates = sequences.filter(s => s.length === maxDice);
-
-        if (candidates.length > 1 && Math.random() < this.randomness) {
-            return candidates[Math.floor(Math.random() * candidates.length)];
-        }
-
-        let bestSeq = candidates[0];
-        let bestScore = -Infinity;
-        for (const seq of candidates) {
-            let finalState = state;
-            for (const m of seq) finalState = finalState.applyMove(m, player);
-
-            let score = this.evaluate(finalState, player);
-            if (this.lookahead > 0 && !finalState.gameOver) {
-                score -= this.evaluateOpponentResponse(finalState, player);
-            }
-            if (score > bestScore) {
-                bestScore = score;
-                bestSeq = seq;
-            }
-        }
-        return bestSeq;
-    }
-
-    /**
-     * Expected value of the opponent's best reply, averaged over all 21
-     * distinct dice rolls. Returns a penalty to subtract from our score.
-     */
-    evaluateOpponentResponse(state, player) {
-        const opponent = 1 - player;
-        let expected = 0;
-
-        for (let d1 = 1; d1 <= 6; d1++) {
-            for (let d2 = d1; d2 <= 6; d2++) {
-                const dice = d1 === d2 ? [d1, d1, d1, d1] : [d1, d2];
-                const sequences = state.generateAllMoveSequences(opponent, dice);
-                if (sequences.length === 0) continue;
-
-                const maxDice = Math.max(...sequences.map(s => s.length));
-                let best = -Infinity;
-                for (const seq of sequences) {
-                    if (seq.length !== maxDice) continue;
-                    let s = state;
-                    for (const m of seq) s = s.applyMove(m, opponent);
-                    const score = this.evaluate(s, opponent);
-                    if (score > best) best = score;
-                }
-                expected += best * (d1 === d2 ? 1 / 36 : 2 / 36);
-            }
-        }
-        return expected * WEIGHTS.lookahead;
+    async judgeTurn(stateBefore, player, dice, playedSequence) {
+        await this.syncTo(stateBefore, player, dice[0], dice[1]);
+        const candidates = parseHint(await this.bridge.command('hint 200'));
+        if (!candidates.length) return null;
+        const playedText = formatSequenceGnubg(playedSequence, player, stateBefore);
+        const played = candidates.find(c => c.text === playedText);
+        const legal = this.legalByText(stateBefore, player, dice);
+        const bestSeq = legal.get(candidates[0].text) || null;
+        if (!played || !bestSeq) return null;
+        return {
+            loss: Math.max(0, candidates[0].equity - played.equity),
+            best: { seq: bestSeq, equity: candidates[0].equity },
+            playedEquity: played.equity,
+        };
     }
 
     /**
      * Decide whether to accept a doubling offer, based on the pip race
-     * and checkers borne off.
+     * and checkers borne off. Heuristic — gnubg cube evaluation is not
+     * wired up yet.
      */
     shouldAcceptDouble(state, player, cubeValue) {
         const pipDiff = state.getPipCount(1 - player) - state.getPipCount(player);
@@ -228,7 +173,8 @@ class BackgammonAI {
     }
 }
 
-// Export for Node.js tests
+// Export for Node.js tests (globals from engine.js / gnubg-notation.js
+// must be injected by the harness, as in test_engine.js).
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = BackgammonAI;
 }

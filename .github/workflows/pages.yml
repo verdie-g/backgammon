@@ -27,8 +27,8 @@ jobs:
       - name: Stage site
         run: |
           mkdir -p _site
-          cp index.html manifest.webmanifest sw.js _site/
-          cp -r css js assets _site/
+          cp index.html manifest.webmanifest sw.js LICENSE _site/
+          cp -r css js assets engine _site/
 
       - name: Setup Pages
         uses: actions/configure-pages@v5

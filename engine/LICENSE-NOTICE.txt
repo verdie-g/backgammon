@@ -1,0 +1,10 @@
+The files gnubg.js, gnubg.wasm and gnubg.data in this directory are a
+WebAssembly build of GNU Backgammon 1.05.000 (https://www.gnu.org/software/gnubg/),
+compiled to WebAssembly by the gnubg-web project
+(https://github.com/hwatheod/gnubg-web). The prebuilt artifacts were
+downloaded from the kevinatblinn/backgammon repository
+(https://github.com/kevinatblinn/backgammon, engine/ directory).
+
+They are licensed under the GNU General Public License v3.0, the same
+license as this repository (see ../LICENSE). Complete corresponding
+source code is available at the gnubg-web repository above.

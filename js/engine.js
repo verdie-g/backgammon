@@ -166,6 +166,15 @@ const Rules = {
         };
         walk(state, dice, []);
         return results;
+    },
+
+    /** Maximum number of dice playable from this state (standard rule target). */
+    maxSequenceLength(state, player, dice) {
+        let max = 0;
+        for (const seq of Rules.generateSequences(state, player, dice)) {
+            if (seq.length > max) max = seq.length;
+        }
+        return max;
     }
 };
 
@@ -201,6 +210,7 @@ class BackgammonEngine {
     canBearOff(player) { return Rules.canBearOff(this, player); }
     generateLegalMoves(player, dice) { return Rules.generateLegalMoves(this, player, dice); }
     generateAllMoveSequences(player, dice) { return Rules.generateSequences(this, player, dice); }
+    maxSequenceLength(player, dice) { return Rules.maxSequenceLength(this, player, dice); }
 
     applyMove(m, player) {
         const next = this.clone();
@@ -247,7 +257,35 @@ class BackgammonEngine {
     }
 }
 
+/**
+ * Group flat move-history entries into turns. Entry shape (recorded in
+ * game.js executeMove): { state, remainingDice, turn, player, roll, ai,
+ * move } — state is the engine clone BEFORE the move, turn identifies the
+ * dice roll that produced the move, roll is the immutable roll record
+ * ({ die1, die2, isDouble, moves }) and ai flags moves not played by a
+ * human. Used by the post-game review (js/review.js).
+ */
+function groupHistory(entries) {
+    const turns = [];
+    for (const e of entries) {
+        const last = turns[turns.length - 1];
+        if (last && last.turn === e.turn) {
+            last.moves.push(e.move);
+        } else {
+            turns.push({
+                turn: e.turn,
+                player: e.player,
+                roll: e.roll,
+                ai: e.ai,
+                stateBefore: e.state,
+                moves: [e.move],
+            });
+        }
+    }
+    return turns;
+}
+
 // Export for Node.js tests
 if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { BackgammonEngine, Rules, WHITE, BLACK };
+    module.exports = { BackgammonEngine, Rules, WHITE, BLACK, groupHistory };
 }

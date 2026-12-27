@@ -2,11 +2,11 @@
 // (which share the global lexical scope across <script> tags). Node modules
 // don't share globals, so the harness injects them before loading ai.js,
 // which references them exactly as it does in the browser.
-const { BackgammonEngine, Rules, WHITE, BLACK } = require('./js/engine.js');
+const { BackgammonEngine, Rules, WHITE, BLACK, groupHistory } = require('./js/engine.js');
 global.WHITE = WHITE;
 global.BLACK = BLACK;
 const Dice = require('./js/dice.js');
-const BackgammonAI = require('./js/ai.js');
+const GN = require('./js/gnubg-notation.js');
 
 let passed = 0;
 let failed = 0;
@@ -235,84 +235,6 @@ test('Dice distribution passes chi-square test over 6000 rolls', () => {
     assert(chiSquare < 11.07, `Chi-square too high: ${chiSquare}`);
 });
 
-console.log('\n=== AI Tests ===\n');
-
-test('AI selects valid move sequence', () => {
-    const eng = new BackgammonEngine();
-    const ai = new BackgammonAI('medium');
-    const seq = ai.selectMove(eng, WHITE, [3, 1]);
-    assert(seq.length > 0, 'AI should return moves');
-    assert(seq.length <= 2, 'Should not use more than 2 dice');
-});
-
-test('AI handles doubles rolls', () => {
-    const eng = new BackgammonEngine();
-    const ai = new BackgammonAI('easy');
-    const seq = ai.selectMove(eng, WHITE, [6, 6, 6, 6]);
-    assert(seq.length > 0, 'AI should return moves for doubles');
-});
-
-test('AI evaluation is consistent', () => {
-    const eng = new BackgammonEngine();
-    const ai = new BackgammonAI('hard');
-    const score1 = ai.evaluate(eng, WHITE);
-    const score2 = ai.evaluate(eng, WHITE);
-    assert(score1 === score2, 'Evaluation should be deterministic');
-});
-
-test('AI evaluation rewards checkers off', () => {
-    const eng1 = new BackgammonEngine();
-    const eng2 = new BackgammonEngine();
-    eng2.points = [...eng1.points];
-    eng2.points[0] = 0;
-    eng2.points[1] = 0;
-    eng2.off[WHITE] = 5;
-
-    const ai = new BackgammonAI('medium');
-    const score1 = ai.evaluate(eng1, WHITE);
-    const score2 = ai.evaluate(eng2, WHITE);
-    assert(score2 > score1, `Position with 5 off (${score2}) should score higher than start (${score1})`);
-});
-
-test('AI counts hittable blots in the correct direction', () => {
-    // White blot at index 10; black checker at index 5 can hit it with a 5
-    // (black moves toward higher indices: 5 + 5 = 10).
-    const eng = new BackgammonEngine();
-    eng.points = new Array(24).fill(0);
-    eng.points[10] = 1;  // white blot
-    eng.points[5] = -1;  // black checker within hitting range
-    eng.bar = [0, 0];
-    eng.off = [0, 0];
-
-    const ai = new BackgammonAI('medium');
-    assert(ai.countBlots(eng, WHITE) === 1, 'White blot at 10 should be hittable by black at 5');
-
-    // Mirror: black blot at index 10, white checker at index 15 hits with a 5
-    // (white moves toward lower indices: 15 - 5 = 10).
-    const eng2 = new BackgammonEngine();
-    eng2.points = new Array(24).fill(0);
-    eng2.points[10] = -1; // black blot
-    eng2.points[15] = 1;  // white checker within hitting range
-    eng2.bar = [0, 0];
-    eng2.off = [0, 0];
-
-    assert(ai.countBlots(eng2, BLACK) === 1, 'Black blot at 10 should be hittable by white at 15');
-});
-
-test('AI does not count safe blots as hittable', () => {
-    // White blot at index 10; black checker at index 16 canNOT hit it
-    // (black moves up: 16 + die never reaches 10).
-    const eng = new BackgammonEngine();
-    eng.points = new Array(24).fill(0);
-    eng.points[10] = 1;
-    eng.points[16] = -2;
-    eng.bar = [0, 0];
-    eng.off = [0, 0];
-
-    const ai = new BackgammonAI('medium');
-    assert(ai.countBlots(eng, WHITE) === 0, 'Blot at 10 should be safe from black at 16');
-});
-
 test('Rules.inHomeBoard matches the bear-off zones', () => {
     assert(Rules.inHomeBoard(WHITE, 0) && Rules.inHomeBoard(WHITE, 5), 'White home board is 0-5');
     assert(!Rules.inHomeBoard(WHITE, 6), 'White index 6 is outside the home board');
@@ -320,11 +242,12 @@ test('Rules.inHomeBoard matches the bear-off zones', () => {
     assert(!Rules.inHomeBoard(BLACK, 17), 'Black index 17 is outside the home board');
 });
 
-test('Every sound played in game.js exists in audio.js SOUND_FILES', () => {
+test('Every sound played in game.js/review.js exists in audio.js SOUND_FILES', () => {
     // audio.play() silently no-ops on unknown names, so enforce the
     // invariant statically instead of discovering typos at runtime.
     const fs = require('fs');
-    const gameSrc = fs.readFileSync('js/game.js', 'utf8');
+    const gameSrc = fs.readFileSync('js/game.js', 'utf8') +
+        fs.readFileSync('js/review.js', 'utf8');
     const audioSrc = fs.readFileSync('js/audio.js', 'utf8');
     const played = [...gameSrc.matchAll(/audio\.play\('([a-z]+)'\)/g)].map(m => m[1]);
     const defined = [...audioSrc.matchAll(/^ {4}([a-z]+): 'assets\/audio\//gm)].map(m => m[1]);
@@ -332,6 +255,246 @@ test('Every sound played in game.js exists in audio.js SOUND_FILES', () => {
     for (const name of new Set(played)) {
         assert(defined.includes(name), `play('${name}') has no entry in SOUND_FILES`);
     }
+});
+
+console.log('\n=== History & Rules Helpers ===\n');
+
+test('groupHistory groups entries by turn sequence', () => {
+    const eng = new BackgammonEngine();
+    const roll = { die1: 3, die2: 1, isDouble: false, moves: [3, 1] };
+    const m1 = { from: 12, to: 9, die: 3, dieIndex: 0, isBar: false, isBearOff: false, hits: false };
+    const m2 = { from: 9, to: 8, die: 1, dieIndex: 1, isBar: false, isBearOff: false, hits: false };
+    const entries = [
+        { state: eng, turn: 1, player: WHITE, roll, ai: false, move: m1 },
+        { state: eng, turn: 1, player: WHITE, roll, ai: false, move: m2 },
+        { state: eng, turn: 2, player: BLACK, roll, ai: true, move: m1 },
+    ];
+    const turns = groupHistory(entries);
+    assert(turns.length === 2, `expected 2 turns, got ${turns.length}`);
+    assert(turns[0].moves.length === 2, 'first turn should group 2 moves');
+    assert(turns[0].stateBefore === eng, 'stateBefore should be the first entry state');
+    assert(turns[1].ai === true, 'ai flag should carry over');
+    assert(turns[1].player === BLACK, 'player should carry over');
+});
+
+test('maxSequenceLength returns the maximum dice playable', () => {
+    const eng = new BackgammonEngine();
+    assert(Rules.maxSequenceLength(eng, WHITE, [3, 1]) === 2, '3-1 should play 2 dice');
+    assert(Rules.maxSequenceLength(eng, WHITE, [4, 4, 4, 4]) === 4, 'doubles should play 4 dice');
+    // White on the bar; black blocks on our index 18 (entry point for a 6)
+    // and index 17 (where the entered checker would land with a 6).
+    const bar = new BackgammonEngine();
+    bar.points = new Array(24).fill(0);
+    bar.points[0] = 1;
+    bar.points[17] = -2;
+    bar.points[18] = -2;
+    bar.bar = [1, 0];
+    bar.off = [13, 11];
+    assert(Rules.maxSequenceLength(bar, WHITE, [6, 1]) === 1,
+        'only the 1 can enter (6 blocked), then the 6 has no landing');
+    assert(Rules.maxSequenceLength(bar, WHITE, [1, 1]) === 2,
+        'enter with 1, then move the entered checker with the second 1');
+});
+
+console.log('\n=== gnubg Notation Tests ===\n');
+
+test('pointToGnubg/pointFromGnubg round-trip for both players', () => {
+    for (let i = 0; i < 24; i++) {
+        assert(GN.pointFromGnubg(GN.pointToGnubg(i, WHITE), WHITE) === i, `white idx ${i}`);
+        assert(GN.pointFromGnubg(GN.pointToGnubg(i, BLACK), BLACK) === i, `black idx ${i}`);
+    }
+    assert(GN.pointToGnubg(0, WHITE) === 1 && GN.pointToGnubg(23, WHITE) === 24,
+        'white perspective');
+    assert(GN.pointToGnubg(0, BLACK) === 24 && GN.pointToGnubg(23, BLACK) === 1,
+        'black perspective');
+});
+
+test('boardToSimpleInts encodes from the on-roll player perspective', () => {
+    const eng = new BackgammonEngine();
+    // Initial position, white on roll: bar, points as-is, bar.
+    assert(GN.boardToSimpleInts(eng, WHITE).join(' ') ===
+        '0 -2 0 0 0 0 5 0 3 0 0 0 -5 5 0 0 0 -3 0 -5 0 0 0 0 2 0',
+        GN.boardToSimpleInts(eng, WHITE).join(' '));
+    // Asymmetric state with bars: black on roll mirrors and negates.
+    const st = { points: new Array(24).fill(0), bar: [1, 2], off: [9, 8] };
+    st.points[0] = 3;
+    st.points[23] = -2;
+    assert(GN.boardToSimpleInts(st, WHITE).join(' ') ===
+        '1 3 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -2 2',
+        GN.boardToSimpleInts(st, WHITE).join(' '));
+    assert(GN.boardToSimpleInts(st, BLACK).join(' ') ===
+        '2 2 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -3 1',
+        GN.boardToSimpleInts(st, BLACK).join(' '));
+});
+
+test('formatSequenceGnubg renders plain moves, sorted like gnubg', () => {
+    const eng = new BackgammonEngine();
+    const mk = (from, to) =>
+        ({ from, to, die: 1, dieIndex: 0, isBar: false, isBearOff: false, hits: false });
+    // 8/5 6/5 given out of order: sorted by source descending.
+    assert(GN.formatSequenceGnubg([mk(5, 4), mk(7, 4)], WHITE, eng) === '8/5 6/5',
+        GN.formatSequenceGnubg([mk(5, 4), mk(7, 4)], WHITE, eng));
+    // Black perspective: our index 0 -> 4 is black's 24 -> 20.
+    assert(GN.formatSequenceGnubg([mk(0, 4)], BLACK, eng) === '24/20',
+        GN.formatSequenceGnubg([mk(0, 4)], BLACK, eng));
+});
+
+test('formatSequenceGnubg merges duplicate journeys into (n)', () => {
+    const eng = new BackgammonEngine();
+    const mk = (from, to) =>
+        ({ from, to, die: 6, dieIndex: 0, isBar: false, isBearOff: false, hits: false });
+    const seq = [mk(23, 17), mk(23, 17), mk(12, 6), mk(12, 6)];
+    assert(GN.formatSequenceGnubg(seq, WHITE, eng) === '24/18(2) 13/7(2)',
+        GN.formatSequenceGnubg(seq, WHITE, eng));
+});
+
+test('formatSequenceGnubg elides chain intermediates unless they held a blot', () => {
+    const mk = (from, to) =>
+        ({ from, to, die: 6, dieIndex: 0, isBar: false, isBearOff: false, hits: false });
+    // Chain 24 -> 18 -> 12 with an empty intermediate: elided to 24/12.
+    const empty = { points: new Array(24).fill(0) };
+    empty.points[23] = 1;
+    assert(GN.formatSequenceGnubg([mk(23, 17), mk(17, 11)], WHITE, empty) === '24/12',
+        GN.formatSequenceGnubg([mk(23, 17), mk(17, 11)], WHITE, empty));
+    // Same chain with an opponent blot on the intermediate: kept and starred.
+    const blot = { points: new Array(24).fill(0) };
+    blot.points[23] = 1;
+    blot.points[17] = -1;
+    assert(GN.formatSequenceGnubg([mk(23, 17), mk(17, 11)], WHITE, blot) === '24/18*/12',
+        GN.formatSequenceGnubg([mk(23, 17), mk(17, 11)], WHITE, blot));
+    // Black perspective chain: our 0 -> 4 -> 6 is black's 24 -> 20 -> 18.
+    const b = { points: new Array(24).fill(0) };
+    b.points[0] = -1;
+    assert(GN.formatSequenceGnubg([mk(0, 4), mk(4, 6)], BLACK, b) === '24/18',
+        GN.formatSequenceGnubg([mk(0, 4), mk(4, 6)], BLACK, b));
+});
+
+test('formatSequenceGnubg renders bar, bear-off and hit stars', () => {
+    const eng = new BackgammonEngine();
+    const bar = { from: -1, to: 19, die: 1, dieIndex: 0, isBar: true, isBearOff: false, hits: false };
+    assert(GN.formatSequenceGnubg([bar], WHITE, eng) === 'bar/20');
+    const off = { from: 5, to: -2, die: 6, dieIndex: 0, isBar: false, isBearOff: true, hits: false };
+    assert(GN.formatSequenceGnubg([off], WHITE, eng) === '6/off');
+    // Destination held by an opponent blot before the turn: hit star.
+    const blot = { points: new Array(24).fill(0) };
+    blot.points[12] = 1;
+    blot.points[6] = -1;
+    const hit = { from: 12, to: 6, die: 6, dieIndex: 0, isBar: false, isBearOff: false, hits: true };
+    assert(GN.formatSequenceGnubg([hit], WHITE, blot) === '13/7*',
+        GN.formatSequenceGnubg([hit], WHITE, blot));
+});
+
+test('parseHint reads ranked candidates with equity and diff', () => {
+    const lines = [
+        '    1. Cubeful 0-ply    8/5 6/5                      Eq.:  +0.218',
+        '       0.551 0.174 0.013 - 0.449 0.124 0.005',
+        '    2. Cubeful 0-ply    24/23 13/10                  Eq.:  -0.012 ( -0.230)',
+    ];
+    const c = GN.parseHint(lines);
+    assert(c.length === 2, `expected 2 candidates, got ${c.length}`);
+    assert(c[0].rank === 1 && c[0].text === '8/5 6/5' && c[0].equity === 0.218 && c[0].diff === 0,
+        'rank 1 row');
+    assert(c[1].rank === 2 && c[1].text === '24/23 13/10'
+        && Math.abs(c[1].equity + 0.012) < 1e-9 && Math.abs(c[1].diff + 0.230) < 1e-9,
+        'rank 2 row with diff');
+});
+
+test('parseBoardLine decodes the fixed player-1 perspective', () => {
+    // Real capture: initial position, white (player 0) on roll, dice 6-4.
+    const line = 'board:black:white:0:0:0:0:-2:0:0:0:0:5:0:3:0:0:0:-5:5:0:0:0:-3:0:-5:0:0:0:0:2:0:-1:6:4:6:4:1:1:1:0:1:-1:0:25:0:0:0:0:0:0:0:0';
+    const eng = new BackgammonEngine();
+    const p = GN.parseBoardLine(line);
+    assert(p.points.join() === eng.points.join(), 'points mismatch');
+    assert(p.bar.join() === '0,0' && p.off.join() === '0,0', 'bar/off mismatch');
+    assert(p.onRoll === WHITE, `onRoll ${p.onRoll}`);
+    assert(p.dice.join() === '6,4' && p.cube === 1, 'dice/cube mismatch');
+    assert(GN.boardMatches(line, eng), 'boardMatches should accept');
+    assert(!GN.boardMatches(line, new BackgammonEngine().applyMove(
+        { from: 7, to: 4, die: 3, dieIndex: 0, isBar: false, isBearOff: false, hits: false }, WHITE)),
+        'boardMatches should reject a different position');
+
+    // Real capture with a white checker on the bar (white on roll).
+    const barLine = 'board:black:white:0:0:0:-1:-1:0:2:-1:0:4:2:2:0:0:1:-5:3:0:0:0:0:1:-3:-2:-2:0:0:0:0:-1:0:0:0:0:1:1:1:0:1:-1:0:25:0:0:0:0:0:0:0:0';
+    const pb = GN.parseBoardLine(barLine);
+    assert(pb.points.join() === '0,0,0,2,2,3,-1,0,0,0,0,-3,5,-1,0,0,-2,-2,-4,0,1,-2,0,1',
+        `bar position points: ${pb.points.join()}`);
+    assert(pb.bar.join() === '1,0', `bar ${pb.bar.join()}`);
+    assert(pb.onRoll === WHITE, `onRoll ${pb.onRoll}`);
+});
+
+console.log('\n=== Review Tests ===\n');
+
+const { buildStates, classifyLoss, formatMove, LOSS_THRESHOLDS } = require('./js/review.js');
+
+function fakeRoll(d1, d2) {
+    return {
+        die1: d1, die2: d2, isDouble: d1 === d2,
+        moves: d1 === d2 ? [d1, d1, d1, d1] : [d1, d2],
+    };
+}
+
+test('classifyLoss follows the threshold table', () => {
+    for (let i = 0; i < LOSS_THRESHOLDS.length; i++) {
+        const [name, max] = LOSS_THRESHOLDS[i];
+        if (max === Infinity) {
+            assert(classifyLoss(1e9) === name, 'top bucket');
+            continue;
+        }
+        assert(classifyLoss(max - 1e-9) === name, `${name} upper bound`);
+        assert(classifyLoss(max) === LOSS_THRESHOLDS[i + 1][0], `boundary ${max}`);
+    }
+    assert(classifyLoss(0) === LOSS_THRESHOLDS[0][0], 'zero loss is best');
+});
+
+test('buildStates maps one state per step plus the final position', () => {
+    const eng = new BackgammonEngine();
+    const roll = fakeRoll(3, 1);
+    const seq = eng.generateAllMoveSequences(WHITE, [3, 1])[0];
+    const entries = seq.map(m => ({ state: eng, turn: 1, player: WHITE, roll, ai: false, move: m }));
+    const turns = groupHistory(entries);
+    const finalEng = eng.applyMove(seq[0], WHITE);
+    const states = buildStates(turns, finalEng);
+    assert(states.length === turns.length + 1, `expected ${turns.length + 1} states, got ${states.length}`);
+    assert(states[0] === eng, 'step 0 should be the first entry state');
+    assert(states[states.length - 1] === finalEng, 'last step should be the final engine');
+});
+
+test('recorded snapshots match a full move-by-move replay', () => {
+    // Invariant behind buildStates: entry states form a contiguous prefix
+    // of play, so replaying every move from the first snapshot must
+    // reproduce the final position.
+    let eng = new BackgammonEngine();
+    const entries = [];
+    let turnSeq = 0;
+    for (let guard = 0; guard < 400 && !eng.gameOver; guard++) {
+        const player = eng.turn;
+        const roll = fakeRoll(1 + Math.floor(Math.random() * 6), 1 + Math.floor(Math.random() * 6));
+        turnSeq++;
+        const seqs = eng.generateAllMoveSequences(player, roll.moves);
+        if (seqs.length === 0) { eng.turn = 1 - player; continue; }
+        const maxDice = Math.max(...seqs.map(s => s.length));
+        const seq = seqs.filter(s => s.length === maxDice)[0];
+        for (const m of seq) {
+            entries.push({ state: eng.clone(), turn: turnSeq, player, roll, ai: false, move: m });
+            eng = eng.applyMove(m, player);
+            if (eng.checkGameOver()) break;
+        }
+        if (!eng.gameOver) eng.turn = 1 - player;
+    }
+    const turns = groupHistory(entries);
+    const states = buildStates(turns, eng);
+    let replayed = states[0];
+    for (const t of turns) for (const m of t.moves) replayed = replayed.applyMove(m, t.player);
+    assert(replayed.points.join() === eng.points.join(), 'replay diverges from recorded snapshots');
+    assert(replayed.bar.join() === eng.bar.join() && replayed.off.join() === eng.off.join(),
+        'bar/off diverge between replay and snapshots');
+});
+
+test('formatMove renders compact notation', () => {
+    assert(formatMove({ from: 7, to: 4, hits: false }) === '8/5');
+    assert(formatMove({ from: 7, to: 4, hits: true }) === '8/5*');
+    assert(formatMove({ isBar: true, to: 19 }) === 'barre/20');
+    assert(formatMove({ isBearOff: true, from: 5 }) === '6/sortie');
 });
 
 console.log(`\n=== Results: ${passed} passed, ${failed} failed ===`);

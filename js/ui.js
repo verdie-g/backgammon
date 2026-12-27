@@ -1,12 +1,17 @@
 /**
  * DOM rendering for the backgammon board, including the dice images.
  * No game logic here: functions take state and produce DOM updates.
- * UI text is French.
+ * UI text is French. Shared presentation constants (PLAYER_NAMES,
+ * playerLower, plural) live here, used by game.js and review.js.
  *
  * Depends on WHITE / BLACK from engine.js (loaded first).
  */
 
 const el = id => document.getElementById(id);
+
+const PLAYER_NAMES = ['Blancs', 'Noirs'];
+const playerLower = p => PLAYER_NAMES[p].toLowerCase();
+const plural = (n, word) => `${word}${n > 1 ? 's' : ''}`;
 
 /** Open/close a modal overlay (the .active class drives visibility). */
 function openModal(id) { el(id).classList.add('active'); }
@@ -207,9 +212,11 @@ function flyGhost(fromRect, toRect, color, options = {}) {
  * checker is hidden, a ghost flies from the old source position to the new
  * destination position, then the real checker is revealed. Hits additionally
  * fly the opponent's checker from the destination point to the bar.
- * Returns a promise resolved when all flights complete.
+ * `speed` divides all flight durations/delays (demo fast-forward); the
+ * review keeps the default. Returns a promise resolved when all flights
+ * complete.
  */
-function playMoveAnimation(move, player, srcRect) {
+function playMoveAnimation(move, player, srcRect, speed = 1) {
     if (!srcRect) return Promise.resolve();
 
     const color = player === WHITE ? 'white' : 'black';
@@ -223,7 +230,7 @@ function playMoveAnimation(move, player, srcRect) {
         const counter = el(player === WHITE ? 'off-white' : 'off-black');
         if (counter) {
             destRect = counter.getBoundingClientRect();
-            flights.push(flyGhost(srcRect, destRect, color, { fade: true, duration: 320 }));
+            flights.push(flyGhost(srcRect, destRect, color, { fade: true, duration: 320 / speed }));
         }
     } else {
         const destChecker = lastChecker(el(`stack-${move.to}`));
@@ -231,7 +238,7 @@ function playMoveAnimation(move, player, srcRect) {
             destRect = destChecker.getBoundingClientRect();
             destChecker.style.visibility = 'hidden';
             reveals.push(destChecker);
-            flights.push(flyGhost(srcRect, destRect, color));
+            flights.push(flyGhost(srcRect, destRect, color, { duration: 260 / speed }));
         }
     }
 
@@ -241,7 +248,8 @@ function playMoveAnimation(move, player, srcRect) {
             const barRect = barChecker.getBoundingClientRect();
             barChecker.style.visibility = 'hidden';
             reveals.push(barChecker);
-            flights.push(flyGhost(destRect, barRect, oppColor, { delay: 180, duration: 240 }));
+            flights.push(flyGhost(destRect, barRect, oppColor,
+                { delay: 180 / speed, duration: 240 / speed }));
         }
     }
 

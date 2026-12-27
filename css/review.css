@@ -1,0 +1,176 @@
+/* Post-game review styles (companion to js/review.js).
+   Loaded after style.css; kept separate so style.css stays under 1k lines
+   and the review feature owns its presentation like it owns its logic. */
+
+/* ----- Post-game review ----- */
+
+/* Mode switch: the review bar and move list replace the game controls. */
+#review-bar, #review-list { display: none; }
+body.review-mode #review-bar { display: flex; }
+body.review-mode #review-list { display: block; }
+body.review-mode #controls,
+body.review-mode #menu-panel { display: none; }
+
+#review-bar {
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    max-width: 1500px;
+    box-sizing: border-box;
+}
+
+#review-bar button { padding: 10px 12px; }
+
+#review-slider {
+    flex: 1;
+    min-width: 80px;
+    accent-color: var(--accent);
+    cursor: pointer;
+}
+
+#review-count {
+    font-family: 'Outfit', sans-serif;
+    font-weight: 700;
+    font-size: 0.85rem;
+    color: var(--accent);
+    font-variant-numeric: tabular-nums;
+    min-width: 6ch;
+    text-align: center;
+}
+
+#review-list {
+    width: 100%;
+    max-width: 1500px;
+    box-sizing: border-box;
+}
+
+#review-progress {
+    font-size: 0.78rem;
+    color: #888;
+    text-align: center;
+    padding: 2px 0 6px;
+    min-height: 1.2em;
+}
+
+#review-list-body {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    max-height: 180px;
+    overflow-y: auto;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 8px;
+    padding: 4px;
+    background: rgba(255, 255, 255, 0.03);
+}
+
+.review-row {
+    display: grid;
+    grid-template-columns: 3ch 14px 5ch 1fr auto;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 6px 10px;
+    min-height: 36px;
+    background: transparent;
+    border: none;
+    border-radius: 6px;
+    color: var(--text-light);
+    font-family: 'Manrope', sans-serif;
+    font-size: 0.82rem;
+    font-weight: 500;
+    letter-spacing: normal;
+    text-align: left;
+    cursor: pointer;
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .review-row:hover { background: rgba(255, 255, 255, 0.06); }
+}
+
+.review-row.current { background: rgba(212, 167, 76, 0.14); }
+.review-row.ai { opacity: 0.55; }
+
+.review-row-num {
+    color: #888;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+}
+
+.review-row-dice {
+    font-weight: 700;
+    color: var(--accent);
+    font-variant-numeric: tabular-nums;
+}
+
+.review-row-moves {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.review-row-pill {
+    font-size: 0.68rem;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: 10px;
+    white-space: nowrap;
+}
+
+.review-row-pill:empty { display: none; }
+.pill-inaccuracy { background: rgba(217, 178, 58, 0.2); color: #e3c565; }
+.pill-mistake { background: rgba(224, 138, 60, 0.2); color: #e8a565; }
+.pill-blunder { background: rgba(196, 69, 54, 0.25); color: #e07070; }
+
+/* Move highlights on the board. Pseudo-element overlays: the point's own
+   background sits behind the clipped triangle, so tints and rings must
+   paint above it. Played marks come last and win where both apply. */
+.point.review-best-to::before,
+.point.review-played-to::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 4; /* over the triangle, under the checkers (z 5) */
+    pointer-events: none;
+}
+
+.point.review-best-from::after,
+.point.review-played-from::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 6; /* ring stays visible around the checkers */
+    pointer-events: none;
+    border-radius: 6px;
+}
+
+.point.review-best-to::before { background: rgba(90, 164, 110, 0.25); }
+.point.review-best-from::after { box-shadow: inset 0 0 0 3px #5aa46e; }
+.point.review-played-to::before {
+    background: color-mix(in srgb, var(--review-c, var(--accent)) 30%, transparent);
+}
+.point.review-played-from::after {
+    box-shadow: inset 0 0 0 3px var(--review-c, var(--accent));
+}
+
+.sev-best { --review-c: #5aa46e; }
+.sev-good { --review-c: var(--accent); }
+.sev-inaccuracy { --review-c: #d9b23a; }
+.sev-mistake { --review-c: #e08a3c; }
+.sev-blunder { --review-c: #e05252; }
+
+#message.review-mistake {
+    color: #e8a565;
+    background: rgba(224, 138, 60, 0.15);
+}
+
+@media (max-width: 800px) {
+    #review-bar { flex-wrap: wrap; }
+    /* Slider on its own row: a wider touch target on phones. */
+    #review-slider { order: 5; flex-basis: 100%; }
+    .review-row {
+        font-size: 0.75rem;
+        grid-template-columns: 2.5ch 12px 4ch 1fr auto;
+        gap: 6px;
+    }
+}

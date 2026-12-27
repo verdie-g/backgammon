@@ -11,20 +11,28 @@
  * invalidate entries by themselves.
  */
 
-const CACHE_VERSION = 'backgammon-v10';
+const CACHE_VERSION = 'backgammon-v17';
 
 const PRECACHE = [
     'index.html',
     'manifest.webmanifest',
     'css/style.css',
+    'css/review.css',
     'js/dice.js',
     'js/engine.js',
+    'js/gnubg-notation.js',
+    'js/gnubg.js',
+    'js/gnubg-worker.js',
     'js/ai.js',
     'js/audio.js',
     'js/ui.js',
     'js/stats.js',
+    'js/review.js',
     'js/game.js',
     'js/pwa.js',
+    'engine/gnubg.js',
+    'engine/gnubg.wasm',
+    'engine/gnubg.data',
     'assets/art/dice-1.png',
     'assets/art/dice-2.png',
     'assets/art/dice-3.png',
