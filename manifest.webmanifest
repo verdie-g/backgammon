@@ -1,7 +1,6 @@
 {
     "name": "Backgammon",
     "short_name": "Backgammon",
-    "description": "Jeu de backgammon hors-ligne, interface en français.",
     "lang": "fr",
     "start_url": "./",
     "scope": "./",

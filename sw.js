@@ -11,7 +11,7 @@
  * invalidate entries by themselves.
  */
 
-const CACHE_VERSION = 'backgammon-v4';
+const CACHE_VERSION = 'backgammon-v5';
 
 const PRECACHE = [
     'index.html',
