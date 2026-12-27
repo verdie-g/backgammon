@@ -77,11 +77,8 @@ body {
     align-items: center;
     justify-content: center;
     flex-wrap: wrap;
-    background: rgba(0, 0, 0, 0.5);
     padding: 6px 14px;
-    border-radius: 8px;
     font-size: 0.82rem;
-    backdrop-filter: blur(8px);
     width: 100%;
     max-width: 1500px;
     box-sizing: border-box;
@@ -334,8 +331,6 @@ body {
     align-items: center;
     justify-content: center;
     padding: 22px 16px;
-    background: rgba(0, 0, 0, 0.4);
-    border-radius: 12px;
     min-height: 128px;
     width: 100%;
     max-width: 1500px;
