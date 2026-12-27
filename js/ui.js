@@ -24,8 +24,7 @@ function setDisclosure(panelId, buttonId, open, onOpen) {
 
 // Pre-rendered dice images (one PNG per face value under assets/art),
 // baked once from the CSS 3D cube: every engine then shows identical
-// pixels. Full literal paths below so the APK build's asset grep
-// discovers them.
+// pixels.
 const DIE_IMAGES = {
     1: 'assets/art/dice-1.png',
     2: 'assets/art/dice-2.png',
