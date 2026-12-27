@@ -50,6 +50,7 @@ body.review-mode #menu-panel { display: none; }
     text-align: center;
     padding: 2px 0 6px;
     min-height: 1.2em;
+    white-space: pre-line; /* summary() joins per-player lines with \n */
 }
 
 #review-list-body {

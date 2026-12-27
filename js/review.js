@@ -12,7 +12,8 @@
  * Depends on globals from engine.js (WHITE, BLACK, groupHistory), ai.js
  * (BackgammonAI — the judge instance) and ui.js (el, renderBoard,
  * updateInfoBar, showDice, captureSourceRect, playMoveAnimation,
- * PLAYER_NAMES, playerLower, plural). UI text is French.
+ * capturePostMoveRects, playMoveAnimationReverse,
+ * PLAYER_NAMES, playerLower, playerColor, plural). UI text is French.
  */
 
 // Loss thresholds in EQUITY points (gnubg's own evaluation): the gap
@@ -128,7 +129,7 @@ class GameReview {
     // so re-opening the review replaces the handlers instead of stacking.
     bindBar() {
         el('review-first').onclick = () => this.showStep(0);
-        el('review-prev').onclick = () => this.showStep(this.step - 1);
+        el('review-prev').onclick = () => this.showStep(this.step - 1, true);
         el('review-last').onclick = () => this.showStep(this.turns.length);
         el('review-quit').onclick = () => this.game.exitReview();
         el('review-slider').oninput = e => this.showStep(Number(e.target.value));
@@ -180,7 +181,7 @@ class GameReview {
             // Notation is generated from numbers only: no user input here.
             row.innerHTML =
                 `<span class="review-row-num">${i + 1}</span>` +
-                `<span class="stats-dot ${t.player === WHITE ? 'white' : 'black'}"></span>` +
+                `<span class="stats-dot ${playerColor(t.player)}"></span>` +
                 `<span class="review-row-dice">${formatDice(t.roll)}</span>` +
                 `<span class="review-row-moves">${t.moves.map(formatMove).join(' ')}</span>` +
                 `<span class="review-row-pill"></span>`;
@@ -192,10 +193,11 @@ class GameReview {
     }
 
     /**
-     * Navigate to a step. Forward single steps (next button, ArrowRight)
-     * animate the turn like a real turn; jumps and backward steps render
-     * instantly. Requests made during a flight are queued: further next
-     * clicks walk on turn by turn, anything else snaps when it lands.
+     * Navigate to a step. Single steps in either direction (next/prev
+     * buttons, ArrowRight/ArrowLeft) animate the turn like a real turn,
+     * forward or in reverse; jumps render instantly. Requests made during
+     * a flight are queued: further next clicks walk on turn by turn,
+     * anything else snaps when it lands.
      */
     showStep(i, animate = false) {
         if (this.closed) return;
@@ -212,8 +214,8 @@ class GameReview {
             return;
         }
         this.step = next;
-        if (animate && next === this.visualStep + 1 && !this.game.reducedMotion) {
-            this.drainForward();
+        if (animate && Math.abs(next - this.visualStep) === 1 && !this.game.reducedMotion) {
+            this.drain();
             return;
         }
         if (next !== this.visualStep) this.game.audio.play('tap');
@@ -221,14 +223,15 @@ class GameReview {
     }
 
     /**
-     * Drain queued forward steps one turn at a time, animating each. A
-     * jump or backward request (snapRequested) ends the walk and the
-     * target is rendered instantly instead.
+     * Drain queued single steps one turn at a time, animating each in
+     * the needed direction. A jump request (snapRequested) ends the walk
+     * and the target is rendered instantly instead.
      */
-    async drainForward() {
+    async drain() {
         this.animating = true;
-        while (!this.closed && !this.snapRequested && this.visualStep < this.step) {
-            await this.animateTurn(this.visualStep + 1);
+        while (!this.closed && !this.snapRequested && this.visualStep !== this.step) {
+            if (this.step > this.visualStep) await this.animateTurn(this.visualStep + 1);
+            else await this.animateTurnBackward(this.visualStep);
         }
         this.animating = false;
         this.snapRequested = false;
@@ -262,6 +265,33 @@ class GameReview {
         this.visualStep = i;
     }
 
+    /**
+     * Animate one turn in reverse, from states[i] back to states[i-1]:
+     * each checker flies from its post-move location to its pre-move
+     * one, in reverse move order; hits return from the bar and
+     * bear-offs grow out of the off counter. Per-move intermediate
+     * states are rebuilt from the turn's recorded moves (states only
+     * keeps turn boundaries).
+     */
+    async animateTurnBackward(i) {
+        const turn = this.turns[i - 1];
+        const snaps = [this.states[i - 1]];
+        let s = this.states[i - 1];
+        for (const m of turn.moves) {
+            s = s.applyMove(m, turn.player);
+            snaps.push(s);
+        }
+        this.game.audio.play('tap');
+        for (let k = turn.moves.length; k >= 1; k--) {
+            const m = turn.moves[k - 1];
+            const rects = capturePostMoveRects(m, turn.player);
+            renderBoard(snaps[k - 1], null);
+            await playMoveAnimationReverse(m, turn.player, rects);
+            if (this.closed) return;
+        }
+        this.visualStep = i - 1;
+    }
+
     /** Instant render of a step: board, info bar, dice, marks, message. */
     renderStep(i) {
         this.visualStep = i;
@@ -281,7 +311,7 @@ class GameReview {
             // the viewed turn in the indicator (class and aria-label).
             const indicator = el('turn-indicator');
             indicator.className =
-                `turn-indicator ${t.player === WHITE ? 'white' : 'black'} active`;
+                `turn-indicator ${playerColor(t.player)} active`;
             indicator.setAttribute('aria-label', `Tour des ${playerLower(t.player)}`);
             this.markTurn(t, this.annotations[i - 1]);
         }
@@ -401,7 +431,7 @@ class GameReview {
                     await new Promise(r => setTimeout(r, 0)); // yield to the UI
                 }
             }
-            progress.textContent = this.summary();
+            progress.textContent = this.summary().join('\n');
         } catch (err) {
             console.error('analysis failed', err);
             progress.textContent = 'Analyse interrompue.';
@@ -425,14 +455,28 @@ class GameReview {
         }
     }
 
+    /**
+     * One summary line per player. Only human-played turns count: in a
+     * game vs the AI the opponent's moves would just be noise here (they
+     * still get badges in the list). A demo has no human turns, so both
+     * sides are shown, split per player.
+     */
     summary() {
-        const parts = [];
-        for (const [name, meta] of Object.entries(CLASSIFICATIONS)) {
-            if (!meta.showBest) continue;
-            const n = this.annotations.filter(a => a && a.classification === name).length;
-            if (n) parts.push(`${n} ${plural(n, meta.label.toLowerCase())}`);
-        }
-        return parts.length ? parts.join(' · ') : 'Aucun coup fautif détecté.';
+        const humans = [WHITE, BLACK].filter(p =>
+            this.turns.some(t => t.player === p && !t.ai));
+        const demo = humans.length === 0;
+        return (demo ? [WHITE, BLACK] : humans).map(p => {
+            const parts = [];
+            for (const [name, meta] of Object.entries(CLASSIFICATIONS)) {
+                if (!meta.showBest) continue;
+                const n = this.annotations.filter((a, i) =>
+                    a && a.classification === name &&
+                    this.turns[i].player === p &&
+                    (demo || !this.turns[i].ai)).length;
+                if (n) parts.push(`${n} ${plural(n, meta.label.toLowerCase())}`);
+            }
+            return `${PLAYER_NAMES[p]} : ${parts.length ? parts.join(' · ') : 'aucun coup fautif'}`;
+        });
     }
 
     onKey(e) {
@@ -445,7 +489,7 @@ class GameReview {
         switch (e.key) {
             case 'ArrowLeft':
                 e.preventDefault();
-                this.showStep(this.step - 1);
+                this.showStep(this.step - 1, true);
                 break;
             case 'ArrowRight':
                 e.preventDefault();

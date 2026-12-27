@@ -1,16 +1,20 @@
 /**
  * DOM rendering for the backgammon board, including the dice images.
  * No game logic here: functions take state and produce DOM updates.
- * UI text is French. Shared presentation constants (PLAYER_NAMES,
- * playerLower, plural) live here, used by game.js and review.js.
+ * UI text is French. Shared presentation helpers (PLAYER_NAMES,
+ * playerLower, playerColor, plural) live here, used by game.js and
+ * review.js; barStack/offCounter name the per-player board elements.
  *
  * Depends on WHITE / BLACK from engine.js (loaded first).
  */
 
 const el = id => document.getElementById(id);
+const barStack = p => el(p === WHITE ? 'bar-white-checkers' : 'bar-black-checkers');
+const offCounter = p => el(p === WHITE ? 'off-white' : 'off-black');
 
 const PLAYER_NAMES = ['Blancs', 'Noirs'];
 const playerLower = p => PLAYER_NAMES[p].toLowerCase();
+const playerColor = p => (p === WHITE ? 'white' : 'black');
 const plural = (n, word) => `${word}${n > 1 ? 's' : ''}`;
 
 /** Open/close a modal overlay (the .active class drives visibility). */
@@ -163,7 +167,7 @@ function lastChecker(container) {
 function captureSourceRect(move, player) {
     let source = null;
     if (move.isBar) {
-        source = lastChecker(el(player === WHITE ? 'bar-white-checkers' : 'bar-black-checkers'));
+        source = lastChecker(barStack(player));
     } else {
         source = lastChecker(el(`stack-${move.from}`));
     }
@@ -208,6 +212,20 @@ function flyGhost(fromRect, toRect, color, options = {}) {
 }
 
 /**
+ * Fly the gathered ghosts and resolve once the real checkers they
+ * replaced are visible again.
+ */
+function settleFlights(flights, reveals) {
+    if (flights.length === 0) {
+        reveals.forEach(r => { r.style.visibility = ''; });
+        return Promise.resolve();
+    }
+    return Promise.all(flights).then(() => {
+        reveals.forEach(r => { r.style.visibility = ''; });
+    });
+}
+
+/**
  * Animate a move AFTER the board has re-rendered (FLIP): the destination
  * checker is hidden, a ghost flies from the old source position to the new
  * destination position, then the real checker is revealed. Hits additionally
@@ -219,15 +237,14 @@ function flyGhost(fromRect, toRect, color, options = {}) {
 function playMoveAnimation(move, player, srcRect, speed = 1) {
     if (!srcRect) return Promise.resolve();
 
-    const color = player === WHITE ? 'white' : 'black';
-    const opponent = 1 - player;
-    const oppColor = opponent === WHITE ? 'white' : 'black';
+    const color = playerColor(player);
+    const oppColor = playerColor(1 - player);
     const reveals = [];
     const flights = [];
     let destRect = null;
 
     if (move.isBearOff) {
-        const counter = el(player === WHITE ? 'off-white' : 'off-black');
+        const counter = offCounter(player);
         if (counter) {
             destRect = counter.getBoundingClientRect();
             flights.push(flyGhost(srcRect, destRect, color, { fade: true, duration: 320 / speed }));
@@ -243,7 +260,7 @@ function playMoveAnimation(move, player, srcRect, speed = 1) {
     }
 
     if (move.hits && destRect) {
-        const barChecker = lastChecker(el(opponent === WHITE ? 'bar-white-checkers' : 'bar-black-checkers'));
+        const barChecker = lastChecker(barStack(1 - player));
         if (barChecker) {
             const barRect = barChecker.getBoundingClientRect();
             barChecker.style.visibility = 'hidden';
@@ -253,21 +270,86 @@ function playMoveAnimation(move, player, srcRect, speed = 1) {
         }
     }
 
-    if (flights.length === 0) {
-        reveals.forEach(r => { r.style.visibility = ''; });
-        return Promise.resolve();
+    return settleFlights(flights, reveals);
+}
+
+/**
+ * Review rewind, mirroring captureSourceRect: where a move's checkers
+ * sit on the POST-move board, captured before the pre-move state is
+ * rendered. src is the moved checker (top of the destination stack, or
+ * the off counter for a bear-off); hitBar is the bar rect of a hit
+ * opponent checker that must fly back to the point.
+ */
+function capturePostMoveRects(move, player) {
+    const rectOf = node => (node ? node.getBoundingClientRect() : null);
+    let src = null;
+    if (move.isBearOff) {
+        src = rectOf(offCounter(player));
+    } else {
+        src = rectOf(lastChecker(el(`stack-${move.to}`))) || rectOf(el(`point-${move.to}`));
+    }
+    let hitBar = null;
+    if (move.hits) {
+        hitBar = rectOf(lastChecker(barStack(1 - player)));
+    }
+    return { src, hitBar };
+}
+
+/**
+ * Reverse of playMoveAnimation for review rewind: call after rendering
+ * the pre-move state, with rects from capturePostMoveRects. The moved
+ * checker flies back to its source (the bar for a bar move, the source
+ * point otherwise, growing out of the off counter for a bear-off); a
+ * hit opponent checker flies from the bar back to the point.
+ */
+function playMoveAnimationReverse(move, player, rects, speed = 1) {
+    if (!rects || !rects.src) return Promise.resolve();
+
+    const color = playerColor(player);
+    const oppColor = playerColor(1 - player);
+    const reveals = [];
+    const flights = [];
+    let destRect = null;
+
+    if (move.isBar) {
+        // Forward: bar -> point. Reverse: point -> bar.
+        const barChecker = lastChecker(barStack(player));
+        if (barChecker) {
+            destRect = barChecker.getBoundingClientRect();
+            barChecker.style.visibility = 'hidden';
+            reveals.push(barChecker);
+            flights.push(flyGhost(rects.src, destRect, color, { duration: 260 / speed }));
+        }
+    } else {
+        const destChecker = lastChecker(el(`stack-${move.from}`));
+        if (destChecker) {
+            destRect = destChecker.getBoundingClientRect();
+            destChecker.style.visibility = 'hidden';
+            reveals.push(destChecker);
+            flights.push(flyGhost(rects.src, destRect, color, { duration: 260 / speed }));
+        }
     }
 
-    return Promise.all(flights).then(() => {
-        reveals.forEach(r => { r.style.visibility = ''; });
-    });
+    if (move.hits && rects.hitBar && destRect) {
+        // Forward: opponent flew point -> bar. Reverse: bar -> point.
+        const backChecker = lastChecker(el(`stack-${move.to}`));
+        if (backChecker) {
+            const backRect = backChecker.getBoundingClientRect();
+            backChecker.style.visibility = 'hidden';
+            reveals.push(backChecker);
+            flights.push(flyGhost(rects.hitBar, backRect, oppColor,
+                { delay: 180 / speed, duration: 240 / speed }));
+        }
+    }
+
+    return settleFlights(flights, reveals);
 }
 
 function updateInfoBar(engine, playerNames) {
     const turn = engine.turn;
     const indicator = el('turn-indicator');
     indicator.className =
-        `turn-indicator ${turn === WHITE ? 'white' : 'black'} active`;
+        `turn-indicator ${playerColor(turn)} active`;
     indicator.setAttribute('aria-label', `Tour des ${playerNames[turn].toLowerCase()}`);
     el('pips-white').textContent = engine.getPipCount(WHITE);
     el('pips-black').textContent = engine.getPipCount(BLACK);

@@ -402,14 +402,19 @@ body {
     gap: 12px;
     align-items: center;
     flex-wrap: wrap;
-    /* Annuler on the left, Menu on the right: with the roll button gone
-       (dice are clickable), space-between keeps the pair from looking lost. */
-    justify-content: space-between;
+    /* Game actions (Annuler, Indice, Doubler) grouped on the left;
+       Menu keeps the right edge via margin-left: auto. */
+    justify-content: flex-start;
     width: 100%;
     max-width: 640px;
     box-sizing: border-box;
     user-select: none;
     -webkit-user-select: none;
+}
+
+/* Menu stays on the right edge of the controls bar. */
+#btn-menu {
+    margin-left: auto;
 }
 
 /* Collapsible menu holding the secondary actions */

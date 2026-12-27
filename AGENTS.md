@@ -26,8 +26,10 @@ the AI engine is GNU Backgammon.
 - `js/review.js` + `css/review.css` — post-game review: pure helpers
   (buildStates/classifyLoss/formatMove, Node-tested) + the GameReview UI
   class. Review mode takes over the main board (no duplicate board DOM),
-  judges every human turn via `BackgammonAI.judgeTurn`, and animates
-  forward steps with the live FLIP move animation (ui.js).
+  judges every turn via `BackgammonAI.judgeTurn` (the summary counts
+  human turns only; demos show both sides split), and animates single
+  steps both ways with the live FLIP move animation (ui.js:
+  playMoveAnimation / playMoveAnimationReverse).
 - `js/stats.js` — localStorage match stats · `js/dice.js` — crypto-secure dice
 - `js/audio.js` — sound effects (`SOUND_FILES` map; a test enforces that every
   `play()` name in game.js exists there) + persistent mute toggle
