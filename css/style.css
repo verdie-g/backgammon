@@ -676,15 +676,6 @@ select option {
     background: rgba(212, 167, 76, 0.1);
 }
 
-/* Off trays */
-#off-trays {
-    display: flex;
-    justify-content: space-between;
-    width: 100%;
-    max-width: 800px;
-    padding: 0 20px;
-}
-
 /* Doubling cube */
 #cube {
     width: 48px;
