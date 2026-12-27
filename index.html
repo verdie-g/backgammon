@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>Backgammon</title>
+    <meta name="theme-color" content="#1a1a1a">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <link rel="manifest" href="manifest.webmanifest">
+    <link rel="icon" type="image/png" href="assets/icons/icon-192.png">
+    <link rel="apple-touch-icon" href="assets/icons/apple-touch-icon.png">
+    <!-- Preload fonts so text metrics are stable at first paint (no layout shift) -->
+    <link rel="preload" href="assets/fonts/Outfit-Variable.ttf" as="font" type="font/ttf" crossorigin>
+    <link rel="preload" href="assets/fonts/Manrope-Variable.ttf" as="font" type="font/ttf" crossorigin>
+    <link rel="stylesheet" href="css/style.css?v=18">
+</head>
+<body class="bg-felt">
+    <div id="app">
+        <div id="info-bar" role="group" aria-label="Informations de la partie">
+            <div class="info-item">
+                <span class="info-label">Tour</span>
+                <span class="info-value">
+                    <span id="turn-indicator" class="turn-indicator white active" role="img" aria-label="Tour des blancs"></span>
+                </span>
+            </div>
+            <div class="info-item">
+                <span class="info-label">Pips</span>
+                <span class="info-value"><span id="pips-white">167</span> / <span id="pips-black">167</span></span>
+            </div>
+            <div class="info-item">
+                <span class="info-label">Sortis</span>
+                <span class="info-value"><span id="off-white">0</span> / <span id="off-black">0</span></span>
+            </div>
+            <div class="info-item">
+                <span class="info-label">Barre</span>
+                <span class="info-value"><span id="bar-white">0</span> / <span id="bar-black">0</span></span>
+            </div>
+            <div class="info-item">
+                <span class="info-label">Cube</span>
+                <span class="info-value" id="cube-value">1</span>
+            </div>
+        </div>
+
+        <div id="board-container">
+            <div id="board"></div>
+            <div id="bar">
+                <div class="bar-checkers" id="bar-black-checkers"></div>
+                <div class="bar-checkers" id="bar-white-checkers"></div>
+            </div>
+        </div>
+
+        <div id="dice-area" role="button" tabindex="0" aria-label="Lancer les dés">
+            <div id="die1"></div>
+            <div id="die2"></div>
+        </div>
+
+        <div id="message" class="info">Touchez les dés pour commencer.</div>
+
+        <div id="controls">
+            <button id="btn-undo" class="btn-secondary" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.5 3.5 3 7l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M3 7h6.5a3.5 3.5 0 0 1 0 7H7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><span>Annuler</span></button>
+            <button id="btn-menu" class="btn-secondary" aria-expanded="false" aria-controls="menu-panel"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4h11M2.5 8h11M2.5 12h11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><span>Menu</span></button>
+        </div>
+
+        <div id="menu-panel" hidden>
+            <button id="btn-hint" class="btn-secondary"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5a4.25 4.25 0 0 0-2.4 7.7c.6.45.9 1.1.9 1.8v.5h3v-.5c0-.7.3-1.35.9-1.8A4.25 4.25 0 0 0 8 1.5z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M6.5 13.5h3M7.2 15h1.6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg><span>Indice</span></button>
+            <button id="btn-double" class="btn-secondary" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 7.5 8 3.5l4 4M4 12.5l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Doubler</span></button>
+            <button id="btn-new" class="btn-secondary"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><span>Nouvelle partie</span></button>
+            <button id="btn-auto" class="btn-secondary"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 2.8 13 8l-8.5 5.2z" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round"/></svg><span>Démo auto</span></button>
+            <button id="btn-stats" class="btn-secondary" aria-expanded="false" aria-controls="stats-panel"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 13.5V9M8 13.5V5M13 13.5v-11" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span>Statistiques</span></button>
+            <button id="btn-sound" class="btn-secondary" aria-pressed="true"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6h3l4-3v10l-4-3H2z" fill="currentColor"/><path d="M11 5.5a3.5 3.5 0 0 1 0 5M12.8 3.8a6.5 6.5 0 0 1 0 8.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg><span>Son activé</span></button>
+            <select id="difficulty">
+                <option value="easy">IA facile</option>
+                <option value="medium" selected>IA moyenne</option>
+                <option value="hard">IA difficile</option>
+                <option value="human">2 joueurs</option>
+            </select>
+            <div id="stats-panel" hidden>
+                <div id="stats-body"></div>
+                <button id="btn-reset-stats" class="btn-danger"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2 1.5 13.5h13z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M8 6.5v3.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><circle cx="8" cy="11.6" r="0.9" fill="currentColor"/></svg><span>Réinitialiser</span></button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Game Over Modal -->
+    <div class="modal-overlay" id="game-over-modal">
+        <div class="modal">
+            <h2 id="game-over-title">Partie terminée</h2>
+            <p id="game-over-text"></p>
+            <div class="modal-buttons">
+                <button class="btn-primary" id="btn-play-again"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.6-3.7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M13 2v3.5H9.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Rejouer</span></button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Doubling Modal -->
+    <div class="modal-overlay" id="double-modal">
+        <div class="modal">
+            <h2>Offre de doublement</h2>
+            <p id="double-text">Votre adversaire propose de doubler la mise à <span id="double-value">2</span>.</p>
+            <div class="modal-buttons">
+                <button class="btn-primary" id="btn-accept-double"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Accepter</span></button>
+                <button class="btn-danger" id="btn-decline-double"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span>Refuser</span></button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Reset Stats Confirmation Modal -->
+    <div class="modal-overlay" id="reset-stats-modal">
+        <div class="modal">
+            <h2>Effacer les statistiques ?</h2>
+            <p>Toutes les parties enregistrées seront définitivement supprimées. Cette action est irréversible.</p>
+            <div class="modal-buttons">
+                <button class="btn-danger" id="btn-confirm-reset"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2 1.5 13.5h13z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M8 6.5v3.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><circle cx="8" cy="11.6" r="0.9" fill="currentColor"/></svg><span>Tout effacer</span></button>
+                <button class="btn-secondary" id="btn-cancel-reset"><span>Annuler</span></button>
+            </div>
+        </div>
+    </div>
+
+    <script src="js/dice.js?v=4"></script>
+    <script src="js/engine.js?v=5"></script>
+    <script src="js/ai.js?v=4"></script>
+    <script src="js/audio.js?v=7"></script>
+    <script src="js/ui.js?v=8"></script>
+    <script src="js/stats.js?v=4"></script>
+    <script src="js/game.js?v=12"></script>
+    <script src="js/pwa.js?v=1"></script>
+</body>
+</html>

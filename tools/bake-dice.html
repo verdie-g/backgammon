@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<!--
+  Dice image baker — self-contained (no dependencies, no build step).
+  Regenerates the dice PNGs shown by the app (js/ui.js DIE_IMAGES).
+
+  The dice CSS below is the version that renders cleanly in Chrome:
+  backfaces visible (corner gaps show the light cube interior) + an inset
+  core slice (never peeks past the silhouette). Baking freezes Chrome's
+  rendering into PNGs, so other engines just display the images.
+
+  Run: open in Chrome with ?v=<1..6> and screenshot at 3x, transparent
+  background, window at least 900px wide (a narrow window would trigger
+  nothing here — this file has no media query — but keep it wide so the
+  72px cube is used), e.g. headless:
+    chrome --headless=new --force-device-scale-factor=3 \
+      --default-background-color=00000000 --screenshot=raw.png \
+      --window-size=1000,1000 --hide-scrollbars "file:///.../bake-dice.html?v=1"
+  Trim transparent margins, save as the app's dice image for that value.
+  A 72px cube projects to ~96 CSS px: the app displays the images at
+  96px wide (75px on <=800px viewports, the old 56px-cube size), with a
+  CSS drop-shadow. No shadow is baked here.
+-->
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Dice baker</title>
+<style>
+  html, body { background: transparent; margin: 0; padding: 0; }
+  body { width: 200px; height: 200px; display: grid; place-items: center; }
+
+/* 3D dice: scene (perspective) > tilt (static angle) > cube (animated) */
+.dice-scene {
+    --dice-size: 72px;
+    --dice-half: 36px;
+    /* Inner core inset: slightly less than the face radius, so the core
+       fills the corner gaps left between the rounded faces. */
+    --dice-core: 10px;
+    width: var(--dice-size);
+    height: var(--dice-size);
+    perspective: 520px;
+    filter: none; /* baked without shadow; the app applies it on the <img> */
+}
+
+.dice-tilt {
+    width: 100%;
+    height: 100%;
+    transform-style: preserve-3d;
+    transform: rotateX(-18deg) rotateY(22deg);
+}
+
+.dice-cube {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    transform-style: preserve-3d;
+}
+
+.dice-face {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    grid-template-rows: repeat(3, 1fr);
+    padding: 10px;
+    background: linear-gradient(145deg, #ffffff, #e6e6e6);
+    /* No border: the 1px gray border drew panel-like seam lines and a gray
+       wedge at the corners where the rounded faces curve away. Bare faces
+       meet cleanly and the corners read as smooth solid material. */
+    border: none;
+    border-radius: 12px;
+    /* Backfaces stay visible: seams between faces then show the light
+       interior instead of the page background through the cube. */
+    backface-visibility: visible;
+    transform-style: preserve-3d;
+    box-shadow: inset 0 0 10px rgba(0, 0, 0, 0.08);
+}
+
+/* Solid inner core: fills the rounded-corner gaps and keeps the mirrored
+   pips of far faces from showing through the seams. */
+.dice-face::before {
+    content: '';
+    position: absolute;
+    inset: var(--dice-core);
+    background: #f0f0f0;
+    transform: translateZ(calc(-1 * var(--dice-core)));
+    backface-visibility: hidden;
+}
+
+.face-1 { transform: translateZ(var(--dice-half)); }
+.face-6 { transform: rotateY(180deg) translateZ(var(--dice-half)); }
+.face-3 { transform: rotateY(90deg) translateZ(var(--dice-half)); }
+.face-4 { transform: rotateY(-90deg) translateZ(var(--dice-half)); }
+.face-2 { transform: rotateX(90deg) translateZ(var(--dice-half)); }
+.face-5 { transform: rotateX(-90deg) translateZ(var(--dice-half)); }
+
+.pip {
+    width: 12px;
+    height: 12px;
+    background: #2a2a2a;
+    border-radius: 50%;
+    align-self: center;
+    justify-self: center;
+    box-shadow: inset 0 1px 2px rgba(0,0,0,0.5);
+}
+
+.pip.hidden {
+    background: transparent;
+    box-shadow: none;
+}
+
+/* Back-facing faces for the current value (see BACK below): whatever shows
+   through the rounded-corner cuts is their interior. Stripped (no border,
+   no inset shadow, no pips) so the cuts read as solid die material instead
+   of a gray see-through wedge. Verified per value against the renders. */
+.dice-face.bf {
+    border-color: transparent;
+    box-shadow: none;
+}
+
+.dice-face.bf .pip {
+    visibility: hidden;
+}
+
+</style>
+</head>
+<body>
+<div class="dice-scene" id="die"></div>
+<script>
+const DIE_PIPS = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
+const FACE_ROTATIONS = { 1: {x:0,y:0}, 2: {x:-90,y:0}, 3: {x:0,y:-90}, 4: {x:0,y:90}, 5: {x:90,y:0}, 6: {x:0,y:180} };
+// Back-facing faces per value (computed from the tilt + cube rotations,
+// verified against the renders): their interiors show through the cuts.
+const BACK = { 1: [3, 5, 6], 2: [1, 3, 5], 3: [4, 5, 6], 4: [1, 3, 5], 5: [2, 3, 6], 6: [1, 4, 5] };
+const value = parseInt(new URLSearchParams(location.search).get('v') || '1', 10);
+const scene = document.getElementById('die');
+const tilt = document.createElement('div');
+tilt.className = 'dice-tilt';
+const cube = document.createElement('div');
+cube.className = 'dice-cube';
+for (let v = 1; v <= 6; v++) {
+  const face = document.createElement('div');
+  face.className = `dice-face face-${v}`;
+  if (BACK[value].includes(v)) face.classList.add('bf');
+  for (let i = 0; i < 9; i++) {
+    const pip = document.createElement('div');
+    pip.className = DIE_PIPS[v].includes(i) ? 'pip' : 'pip hidden';
+    face.appendChild(pip);
+  }
+  cube.appendChild(face);
+}
+tilt.appendChild(cube);
+scene.appendChild(tilt);
+const t = FACE_ROTATIONS[value];
+cube.style.transform = `rotateX(${t.x}deg) rotateY(${t.y}deg)`;
+</script>
+</body>
+</html>

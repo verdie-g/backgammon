@@ -1,0 +1,146 @@
+# Backgammon — Clean Room Implementation
+
+A backgammon game with fully open, auditable game logic, original
+procedurally generated art, CC0 sound effects and SIL OFL licensed fonts.
+The UI is in French, with SVG button icons and pre-rendered dice images.
+
+It is a static web app and an installable PWA: no build step, no
+dependencies, no network calls — the game runs entirely client-side and
+works fully offline once loaded.
+
+## Running locally
+
+```bash
+python3 -m http.server 8080
+# Open http://localhost:8080
+```
+
+Any static file server works. Note: the service worker (offline mode)
+requires http://localhost or HTTPS — it stays inactive on plain HTTP
+hosts and on `file://`.
+
+## Deploying to GitHub Pages
+
+The site deploys automatically from the `main` branch via GitHub Actions
+(`.github/workflows/pages.yml`). The workflow stages only the site files
+(`index.html`, `manifest.webmanifest`, `sw.js`, `.nojekyll`, `css/`, `js/`,
+`assets/`) and publishes them with `actions/deploy-pages`.
+
+**One-time setup (repo settings, required once):**
+
+1. Go to the repo on GitHub → **Settings → Pages**.
+2. Under **Build and deployment**, set **Source** to **GitHub Actions**
+   (not "Deploy from a branch").
+3. Push to `main` — the workflow runs and the site goes live at
+   `https://<user>.github.io/<repo>/` (for this repo:
+   <https://verdie-g.github.io/backgammon/>).
+
+Subsequent pushes to `main` deploy automatically. You can also trigger a
+deploy manually from the **Actions** tab ("Deploy to GitHub Pages" →
+"Run workflow"). No custom domain or DNS configuration is needed.
+
+All paths in the app are relative, so the site works unchanged under the
+`/backgammon/` project path as well as from a custom domain root.
+
+## Installing as an app (PWA)
+
+Once deployed (or served from localhost/HTTPS), the game can be installed
+on a phone or desktop like a native app:
+
+- **Android (Chrome)**: menu → "Add to Home screen" / "Install app".
+- **iPhone/iPad (Safari)**: Share → "Add to Home Screen".
+- **Desktop (Chrome/Edge)**: install icon in the address bar.
+
+The service worker (`sw.js`) precaches the whole app shell — HTML, CSS,
+JS, fonts, dice images and sound effects — so the installed app launches
+and plays fully offline. Statistics persist in localStorage.
+
+When shipping changes, bump `CACHE_VERSION` in `sw.js` so returning
+clients pick up the new files (see AGENTS.md).
+
+## How to play
+
+- Tap the dice to roll (they pulse when a roll is possible).
+- Tap a checker, then a highlighted destination. "Annuler" undoes a move.
+- The "Menu" button reveals secondary actions: hint, doubling cube, new
+  game, auto demo, sound on/off (persisted), AI difficulty, and persistent
+  statistics (localStorage — works offline, survives reloads). Stats reset
+  always asks for confirmation.
+
+## Testing
+
+```bash
+node test_engine.js
+```
+
+26 tests covering rules (move generation, hitting, bar entry, bearing off,
+gammon/backgammon detection), dice distribution (chi-square), and AI
+behavior. Statistical dice verification lives in the test suite, not in
+production code.
+
+## Project Structure
+
+```
+index.html              # Markup only
+manifest.webmanifest    # PWA manifest (name, icons, standalone display)
+sw.js                   # Service worker: precache + offline (bump CACHE_VERSION on changes)
+.nojekyll               # Served as-is on GitHub Pages (no Jekyll processing)
+css/style.css           # Styles (uses extracted fonts)
+js/
+  dice.js               # Crypto-secure dice (rejection sampling, no modulo bias)
+  engine.js             # Rules: pure functions (Rules) + BackgammonEngine state
+  ai.js                 # Heuristic AI: named weights, 3 difficulty levels
+  audio.js              # Sound effects
+  ui.js                 # DOM rendering + dice images (no game logic)
+  stats.js              # Persistent match statistics (localStorage)
+  game.js               # Controller: game flow, input, AI orchestration
+  pwa.js                # Service worker registration
+.github/workflows/
+  pages.yml             # GitHub Pages deployment (runs on push to main)
+test_engine.js          # Test suite (Node.js)
+tools/
+  bake-dice.html        # Regenerates the dice PNGs (instructions in its header)
+  make_icons.py         # Regenerates the PWA icons (assets/icons/, needs Pillow)
+  fetch_sounds.py       # Rebuilds the sound effects from CC0 Kenney packs (needs soundfile)
+  make_background.py    # Generates the background texture (assets/art/, needs Pillow)
+assets/
+  audio/                # Sound effects (CC0 Kenney packs via tools/fetch_sounds.py,
+                        #  per-file sources in assets/audio/CREDITS.md)
+  art/                  # Background texture (tools/make_background.py)
+                        # + dice PNGs (tools/bake-dice.html)
+  fonts/                # Outfit + Manrope, SIL OFL 1.1 (see assets/fonts/OFL.txt)
+  icons/                # PWA icons (generated by tools/make_icons.py)
+```
+
+## Design Notes
+
+- **engine.js**: move generation and state queries are pure functions over
+  `{points, bar, off}` in the `Rules` object. `BackgammonEngine` wraps them
+  with turn/cube/win state. Nothing mutates state it reads.
+- **ui.js / game.js split**: rendering is separate from game flow. The
+  controller never builds DOM directly; it calls ui.js functions with state.
+- **executeMove returns a status** ('continue' | 'turnEnd' | 'gameOver') so
+  the AI sequencer never schedules a conflicting second endTurn.
+- **dice.js**: `crypto.getRandomValues()` with rejection sampling. Each face
+  has exactly 1/6 probability; doubles exactly 1/36.
+- **sw.js**: cache-first with runtime caching; cache matching ignores the
+  `?v=N` query strings, so version bumps in `index.html` do not invalidate
+  entries by themselves — bump `CACHE_VERSION` instead.
+
+## Asset Licenses
+
+- **Audio** (`assets/audio/`): CC0 (public domain) sound effects by Kenney
+  (kenney.nl) — Casino Audio, Interface Sounds and Music Jingles packs,
+  converted to WAV by `tools/fetch_sounds.py`. Per-file sources and the
+  license are listed in `assets/audio/CREDITS.md`.
+- **Background** (`assets/art/bg_felt.jpg`): original procedural texture
+  from `tools/make_background.py`.
+- **Dice images** (`assets/art/dice-*.png`): rendered from the original
+  CSS 3D dice in `tools/bake-dice.html`.
+- **Icons** (`assets/icons/`): original, generated by `tools/make_icons.py`.
+- **Fonts** (`assets/fonts/`): Outfit (Copyright 2021 The Outfit Project
+  Authors) and Manrope (Copyright 2019 The Manrope Project Authors),
+  both under the SIL Open Font License 1.1 — see `assets/fonts/OFL.txt`.
+
+All game code and assets in this repository are original or openly
+licensed; nothing is extracted from third-party apps.

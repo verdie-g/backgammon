@@ -1,0 +1,9 @@
+# Python
+__pycache__/
+*.pyc
+
+# macOS
+.DS_Store
+
+# Local deployment staging (mirrors the GitHub Actions workflow)
+_site/
