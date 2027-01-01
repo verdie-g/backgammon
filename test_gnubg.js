@@ -110,7 +110,7 @@ function playFirstMaxSequence(eng, player, dice) {
 async function main() {
     console.log('=== gnubg Integration Tests ===\n');
     const bridge = new NodeBridge();
-    const ai = new BackgammonAI('hard', bridge);
+    const ai = new BackgammonAI('advanced', bridge);
     await ai.init();
 
     await test('hint on the initial position ranks 8/5 6/5 first for 3-1', async () => {
@@ -288,7 +288,7 @@ async function main() {
     });
 
     await test('difficulty settings are accepted by the engine', async () => {
-        for (const level of ['easy', 'medium', 'hard']) {
+        for (const level of Object.keys(BackgammonAI.DIFFICULTY_SETTINGS)) {
             await ai.setDifficulty(level);
             const eng = new BackgammonEngine();
             const seq = await ai.selectMove(eng, WHITE, [3, 1]);

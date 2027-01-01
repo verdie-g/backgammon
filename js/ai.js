@@ -14,9 +14,10 @@
  * formatting them exactly like gnubg (formatSequenceGnubg); legality
  * always stays ours.
  *
- * Difficulty maps to gnubg evaluation settings (plies / prune / noise).
- * The post-game judge (js/review.js) builds its own instance at fixed
- * strength, independent of the playing difficulty.
+ * Difficulty maps to gnubg evaluation settings (plies / prune / noise),
+ * from beginner to expert (see DIFFICULTY_SETTINGS). The post-game judge
+ * (js/review.js) builds its own instance at fixed strength, independent
+ * of the playing difficulty.
  *
  * Cube responses stay heuristic (shouldAcceptDouble): gnubg take/pass
  * evaluation is not wired up yet.
@@ -27,9 +28,10 @@
  */
 
 const DIFFICULTY_SETTINGS = {
-    easy:   { plies: 0, prune: false, noise: 0.10 },
-    medium: { plies: 1, prune: true,  noise: 0.03 },
-    hard:   { plies: 2, prune: true,  noise: 0 },
+    beginner:     { plies: 0, prune: false, noise: 0.10 },
+    intermediate: { plies: 1, prune: true,  noise: 0.03 },
+    advanced:     { plies: 2, prune: true,  noise: 0 },
+    expert:       { plies: 3, prune: true,  noise: 0 },
 };
 
 /** Our legal max-dice sequences from a state (standard rule target). */
@@ -40,8 +42,8 @@ function maxSequences(state, player, dice) {
 }
 
 class BackgammonAI {
-    constructor(difficulty = 'medium', bridge = null) {
-        this.difficulty = DIFFICULTY_SETTINGS[difficulty] ? difficulty : 'medium';
+    constructor(difficulty = 'intermediate', bridge = null) {
+        this.difficulty = DIFFICULTY_SETTINGS[difficulty] ? difficulty : 'intermediate';
         this.bridge = bridge || new GnubgBridge();
     }
 
@@ -174,7 +176,9 @@ class BackgammonAI {
 }
 
 // Export for Node.js tests (globals from engine.js / gnubg-notation.js
-// must be injected by the harness, as in test_engine.js).
+// must be injected by the harness, as in test_engine.js). The settings
+// table rides along so tests enumerate levels without duplicating them.
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = BackgammonAI;
+    module.exports.DIFFICULTY_SETTINGS = DIFFICULTY_SETTINGS;
 }

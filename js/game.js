@@ -20,7 +20,7 @@ class BackgammonGame {
     constructor() {
         this.engine = new BackgammonEngine();
         this.dice = new Dice();
-        this.ai = new BackgammonAI('medium');
+        this.ai = new BackgammonAI();
         this.aiReady = this.ai.init().catch(err => {
             this.aiError = err;
             console.error('gnubg init failed', err);
@@ -421,7 +421,7 @@ class BackgammonGame {
         this.setAutoPlay(!this.autoPlay);
         if (this.autoPlay) {
             this.setMessage("Démo automatique activée. L'IA joue des deux côtés.", 'highlight');
-            this.ai.setDifficulty('medium');
+            this.ai.setDifficulty('intermediate');
             if (!this.currentRoll && !this.engine.gameOver) {
                 this.isAITurn = true;
                 this.later(() => this.rollDice(), 500);

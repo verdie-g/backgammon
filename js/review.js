@@ -18,9 +18,9 @@
 
 // Loss thresholds in EQUITY points (gnubg's own evaluation): the gap
 // between the best candidate and the played move. Calibrated on simulated
-// games judged at hard strength: hard-AI play lands 100% on best, easy
-// (noisy) play ~64% best with a ~10% blunder tail, uniform random play
-// ~52% blunder.
+// games judged at advanced strength: advanced-AI play lands 100% on best,
+// beginner (noisy) play ~64% best with a ~10% blunder tail, uniform random
+// play ~52% blunder.
 const LOSS_THRESHOLDS = [
     ['best', 0.01],
     ['good', 0.03],
@@ -93,7 +93,7 @@ class GameReview {
         this.annotations = new Array(this.turns.length).fill(null);
         // The judge is a separate engine instance at fixed strength,
         // independent of the playing difficulty.
-        this.judge = new BackgammonAI('hard');
+        this.judge = new BackgammonAI('advanced');
         this.step = this.turns.length; // logical target; open on the final position
         this.visualStep = this.turns.length; // step the board currently shows
         this.animating = false;
